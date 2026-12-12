@@ -26,6 +26,7 @@ interface Props {
   onUnrecognized?: () => void;
   onLassoSelect?: (range: { startIndex: number; endIndex: number } | null) => void;
   onMovePitchDrag?: (deltaSteps: number, touchedNoteIndex?: number) => void;
+  onMoveHorizontalDrag?: (direction: -1 | 1, touchedElementIndex?: number) => void;
 }
 
 function strokeToSvgPath(points: InkPoint[]): string {
@@ -60,18 +61,25 @@ export const InkOverlaySvg: React.FC<Props> = ({
   onUnrecognized,
   onLassoSelect,
   onMovePitchDrag,
+  onMoveHorizontalDrag,
 }) => {
   const [strokes, setStrokes] = useState<InkStroke[]>([]);
   const [activeStroke, setActiveStroke] = useState<InkPoint[] | null>(null);
   const [liveSnap, setLiveSnap] = useState<{ x: number; y: number; offset: number; label: string } | null>(null);
-  const [moveDragBadge, setMoveDragBadge] = useState<{ x: number; y: number; totalDelta: number } | null>(null);
+  const [moveDragBadge, setMoveDragBadge] = useState<{ x: number; y: number; totalDeltaY: number; totalDeltaX: number } | null>(null);
 
   const strokesRef = useRef<InkStroke[]>([]);
   const activePointerIdRef = useRef<number | null>(null);
   const touchPointersRef = useRef<Set<number>>(new Set());
   const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rectRef = useRef<SVGRectElement>(null);
-  const moveDragRef = useRef<{ startY: number; lastStepDelta: number; touchedNoteIndex?: number } | null>(null);
+  const moveDragRef = useRef<{
+    startX: number;
+    startY: number;
+    lastStepX: number;
+    lastStepY: number;
+    touchedIndex?: number;
+  } | null>(null);
 
   const clearCommitTimer = () => {
     if (commitTimerRef.current !== null) {
@@ -147,11 +155,10 @@ export const InkOverlaySvg: React.FC<Props> = ({
     const pt = getLocalPoint(e);
 
     if (drawTool === 'move') {
-      // Find touched note if any (used when no range is pre-selected)
+      // Find touched element if any (used when no range is pre-selected)
       let touchedIdx: number | undefined;
-      let bestDist = 20 * scale;
+      let bestDist = 22 * scale;
       positionedElements.forEach((item, idx) => {
-        if (item.element.type !== 'note') return;
         const cx = getElementVisualCenterX(item.element, item.x);
         const dist = Math.abs(pt.x - cx);
         if (dist < bestDist) {
@@ -159,8 +166,14 @@ export const InkOverlaySvg: React.FC<Props> = ({
           touchedIdx = idx;
         }
       });
-      moveDragRef.current = { startY: pt.y, lastStepDelta: 0, touchedNoteIndex: touchedIdx };
-      setMoveDragBadge({ x: pt.x, y: pt.y, totalDelta: 0 });
+      moveDragRef.current = {
+        startX: pt.x,
+        startY: pt.y,
+        lastStepX: 0,
+        lastStepY: 0,
+        touchedIndex: touchedIdx,
+      };
+      setMoveDragBadge({ x: pt.x, y: pt.y, totalDeltaY: 0, totalDeltaX: 0 });
       setActiveStroke(null);
       setLiveSnap(null);
       return;
@@ -189,14 +202,28 @@ export const InkOverlaySvg: React.FC<Props> = ({
     const pt = getLocalPoint(e);
 
     if (drawTool === 'move' && moveDragRef.current) {
-      const stepPx = 5 * scale;
-      const totalStepDelta = Math.round((moveDragRef.current.startY - pt.y) / stepPx);
-      const incrementalDelta = totalStepDelta - moveDragRef.current.lastStepDelta;
-      if (incrementalDelta !== 0) {
-        moveDragRef.current.lastStepDelta = totalStepDelta;
-        onMovePitchDrag?.(incrementalDelta, moveDragRef.current.touchedNoteIndex);
+      const stepPxY = 5 * scale;
+      const stepPxX = 28 * scale;
+      const totalStepY = Math.round((moveDragRef.current.startY - pt.y) / stepPxY);
+      const totalStepX = Math.round((pt.x - moveDragRef.current.startX) / stepPxX);
+
+      const incY = totalStepY - moveDragRef.current.lastStepY;
+      if (incY !== 0) {
+        moveDragRef.current.lastStepY = totalStepY;
+        onMovePitchDrag?.(incY, moveDragRef.current.touchedIndex);
       }
-      setMoveDragBadge({ x: pt.x, y: pt.y, totalDelta: totalStepDelta });
+
+      const incX = totalStepX - moveDragRef.current.lastStepX;
+      if (incX !== 0) {
+        moveDragRef.current.lastStepX = totalStepX;
+        const dir: -1 | 1 = incX > 0 ? 1 : -1;
+        const steps = Math.abs(incX);
+        for (let i = 0; i < steps; i++) {
+          onMoveHorizontalDrag?.(dir, moveDragRef.current.touchedIndex);
+        }
+      }
+
+      setMoveDragBadge({ x: pt.x, y: pt.y, totalDeltaY: totalStepY, totalDeltaX: totalStepX });
       return;
     }
 
@@ -332,20 +359,20 @@ export const InkOverlaySvg: React.FC<Props> = ({
         </g>
       )}
 
-      {/* Live vertical pitch-drag badge when Move Pitch pen is dragging */}
+      {/* Live 4-way drag badge when Move pen is dragging */}
       {moveDragBadge && (
         <g className="pointer-events-none" data-testid="ink-move-pitch-badge">
           <rect
             x={moveDragBadge.x + 12 * scale}
             y={moveDragBadge.y - 12 * scale}
-            width={64 * scale}
+            width={76 * scale}
             height={18 * scale}
             rx={5 * scale}
             fill="#0f766e"
             opacity={0.95}
           />
           <text
-            x={moveDragBadge.x + 44 * scale}
+            x={moveDragBadge.x + 50 * scale}
             y={moveDragBadge.y + 0.5 * scale}
             textAnchor="middle"
             fontSize={`${9.5 * scale}px`}
@@ -353,11 +380,14 @@ export const InkOverlaySvg: React.FC<Props> = ({
             fontWeight="700"
             fill="#ffffff"
           >
-            {moveDragBadge.totalDelta > 0
-              ? `↑ +${moveDragBadge.totalDelta}`
-              : moveDragBadge.totalDelta < 0
-              ? `↓ ${moveDragBadge.totalDelta}`
-              : '↕ Drag'}
+            {(() => {
+              const parts: string[] = [];
+              if (moveDragBadge.totalDeltaY > 0) parts.push(`↑+${moveDragBadge.totalDeltaY}`);
+              else if (moveDragBadge.totalDeltaY < 0) parts.push(`↓${moveDragBadge.totalDeltaY}`);
+              if (moveDragBadge.totalDeltaX > 0) parts.push(`→+${moveDragBadge.totalDeltaX}`);
+              else if (moveDragBadge.totalDeltaX < 0) parts.push(`←${moveDragBadge.totalDeltaX}`);
+              return parts.length > 0 ? parts.join(' ') : '✥ Drag';
+            })()}
           </text>
         </g>
       )}

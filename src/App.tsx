@@ -64,6 +64,7 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<'ribbon' | 'page'>('ribbon');
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playFromMeasure, setPlayFromMeasure] = useState<number | 'auto'>('auto');
   const [playbackCursor, setPlaybackCursor] = useState<{ staffIndex: number; elementIndex: number } | null>(null);
   const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
@@ -350,6 +351,23 @@ export default function App() {
     ? getActiveKeyAndClefAtMeasure(activeStaff.elements, activeStaff.initialClef, activeCursorMeasure)
     : { clef: 'treble' as const, key: { key: 'C Major', accidentalsCount: 0 } };
 
+  const totalMeasures = Math.max(
+    1,
+    ...state.present.staves.map((st) => {
+      let bars = 0;
+      let hasElementsAfterLastBar = false;
+      for (const el of st.elements) {
+        if (el.type === 'bar') {
+          bars++;
+          hasElementsAfterLastBar = false;
+        } else {
+          hasElementsAfterLastBar = true;
+        }
+      }
+      return Math.max(1, bars + (hasElementsAfterLastBar ? 1 : 0));
+    })
+  );
+
   const handlePlayToggle = () => {
     unlockAudioContext();
     if (isPlaying) {
@@ -357,8 +375,17 @@ export default function App() {
       setIsPlaying(false);
       setPlaybackCursor(null);
     } else {
-      const activeStaff = state.present.staves[state.activeStaffIndex];
-      const startMeasureIndex = activeStaff ? getMeasureIndexAtCursor(activeStaff.elements, state.cursorIndex) : 0;
+      const currentStaff = state.present.staves[state.activeStaffIndex];
+      let startMeasureIndex = 0;
+      if (playFromMeasure !== 'auto') {
+        startMeasureIndex = Math.max(0, Math.min(playFromMeasure, totalMeasures - 1));
+      } else if (currentStaff) {
+        const idx =
+          state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex
+            ? Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex)
+            : state.cursorIndex;
+        startMeasureIndex = getMeasureIndexAtCursor(currentStaff.elements, idx);
+      }
       setIsPlaying(true);
       playbackScheduler.play(state.present, {
         startMeasureIndex,
@@ -579,6 +606,9 @@ export default function App() {
         onRedo={() => dispatch({ type: 'REDO' })}
         canUndo={state.past.length > 0}
         canRedo={state.future.length > 0}
+        totalMeasures={totalMeasures}
+        playFromMeasure={playFromMeasure}
+        onChangePlayFromMeasure={setPlayFromMeasure}
       />
 
       {/* iPad / Stylus Freehand Draw Mode Bar */}
@@ -637,10 +667,10 @@ export default function App() {
                       ? 'bg-teal-600 text-white'
                       : 'text-slate-700 hover:bg-teal-50'
                   }`}
-                  title="Drag selected notes (or any touched note) vertically up or down to adjust pitch"
+                  title="Drag selected or touched notes up/down to change pitch, or left/right to move them between elements"
                   data-testid="toggle-move-tool"
                 >
-                  ↕️ Move Pitch
+                  ✥ Move
                 </button>
               </div>
             )}
@@ -940,6 +970,19 @@ export default function App() {
               });
             }
             dispatch({ type: 'BATCH_TRANSPOSE', delta: deltaSteps });
+          }}
+          onMoveHorizontalDrag={(staffIdx, direction, touchedElementIndex) => {
+            dispatch({ type: 'SET_ACTIVE_STAFF', index: staffIdx });
+            if (
+              (!state.selectedRange || state.selectedRange.startIndex === state.selectedRange.endIndex) &&
+              touchedElementIndex !== undefined
+            ) {
+              dispatch({
+                type: 'SET_SELECTION_RANGE',
+                range: { startIndex: touchedElementIndex, endIndex: touchedElementIndex + 1 },
+              });
+            }
+            dispatch({ type: 'MOVE_SELECTION_HORIZONTAL', direction });
           }}
         />
       ) : (

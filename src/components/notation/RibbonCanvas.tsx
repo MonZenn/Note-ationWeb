@@ -36,6 +36,7 @@ interface Props {
   onInkUnrecognized?: () => void;
   onLassoSelect?: (staffIndex: number, range: { startIndex: number; endIndex: number } | null) => void;
   onMovePitchDrag?: (staffIndex: number, deltaSteps: number, touchedNoteIndex?: number) => void;
+  onMoveHorizontalDrag?: (staffIndex: number, direction: -1 | 1, touchedElementIndex?: number) => void;
 }
 
 export const RibbonCanvas: React.FC<Props> = ({
@@ -67,6 +68,7 @@ export const RibbonCanvas: React.FC<Props> = ({
   onInkUnrecognized,
   onLassoSelect,
   onMovePitchDrag,
+  onMoveHorizontalDrag,
 }) => {
   const [editingStaffIndex, setEditingStaffIndex] = useState<number | null>(null);
   const [editNameValue, setEditNameValue] = useState<string>('');
@@ -315,6 +317,10 @@ export const RibbonCanvas: React.FC<Props> = ({
                 onMovePitchDrag={(deltaSteps, touchedNoteIndex) => {
                   onSelectStaff(idx);
                   onMovePitchDrag?.(idx, deltaSteps, touchedNoteIndex);
+                }}
+                onMoveHorizontalDrag={(direction, touchedElementIndex) => {
+                  onSelectStaff(idx);
+                  onMoveHorizontalDrag?.(idx, direction, touchedElementIndex);
                 }}
               />
             </div>

@@ -100,6 +100,7 @@ export type ScoreAction =
   | { type: 'BATCH_CONVERT_TO_REST' }
   | { type: 'BATCH_CONVERT_TO_NOTE'; pitchOffset: number }
   | { type: 'BATCH_TRANSPOSE'; delta: number }
+  | { type: 'MOVE_SELECTION_HORIZONTAL'; direction: -1 | 1 }
   | { type: 'BATCH_DELETE' }
   | { type: 'BATCH_TOGGLE_ATTRIBUTE'; attribute: 'tieOut' | 'slurOut' | 'glissandoOut' | 'staccato' | 'tenuto' | 'accent' | 'marcato' | 'staccatissimo' | 'fermata' }
   | { type: 'BATCH_TOGGLE_NOTE_EXPRESSION'; expression: NoteArticulation | NoteOrnament }
@@ -1248,6 +1249,54 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
       const newStaves = [...state.present.staves];
       newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
       return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
+    case 'MOVE_SELECTION_HORIZONTAL': {
+      if (!state.selectedRange) return state;
+      const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
+      const end = Math.max(state.selectedRange.startIndex, state.selectedRange.endIndex);
+      if (start === end) return state;
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff) return state;
+
+      const elements = [...staff.elements];
+      if (action.direction === -1) {
+        if (start <= 0) return state;
+        const block = elements.slice(start, end);
+        const prevElem = elements[start - 1];
+        const newElements = [
+          ...elements.slice(0, start - 1),
+          ...block,
+          prevElem,
+          ...elements.slice(end),
+        ];
+        const newStaves = [...state.present.staves];
+        newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+        const nextState = pushHistory(state, { ...state.present, staves: newStaves });
+        return {
+          ...nextState,
+          selectedRange: { startIndex: start - 1, endIndex: end - 1 },
+          cursorIndex: start - 1,
+        };
+      } else {
+        if (end >= elements.length) return state;
+        const block = elements.slice(start, end);
+        const nextElem = elements[end];
+        const newElements = [
+          ...elements.slice(0, start),
+          nextElem,
+          ...block,
+          ...elements.slice(end + 1),
+        ];
+        const newStaves = [...state.present.staves];
+        newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+        const nextState = pushHistory(state, { ...state.present, staves: newStaves });
+        return {
+          ...nextState,
+          selectedRange: { startIndex: start + 1, endIndex: end + 1 },
+          cursorIndex: end + 1,
+        };
+      }
     }
 
     case 'BATCH_DELETE': {

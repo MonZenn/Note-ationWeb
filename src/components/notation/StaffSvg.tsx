@@ -86,6 +86,7 @@ interface Props {
   onInkUnrecognized?: () => void;
   onLassoSelect?: (range: { startIndex: number; endIndex: number } | null) => void;
   onMovePitchDrag?: (deltaSteps: number, touchedNoteIndex?: number) => void;
+  onMoveHorizontalDrag?: (direction: -1 | 1, touchedElementIndex?: number) => void;
 }
 
 export const StaffSvg: React.FC<Props> = ({
@@ -132,6 +133,7 @@ export const StaffSvg: React.FC<Props> = ({
   onInkUnrecognized,
   onLassoSelect,
   onMovePitchDrag,
+  onMoveHorizontalDrag,
 }) => {
   const effectiveStaff: Staff = staff
     ? {
@@ -1699,6 +1701,7 @@ export const StaffSvg: React.FC<Props> = ({
           onUnrecognized={onInkUnrecognized}
           onLassoSelect={onLassoSelect}
           onMovePitchDrag={onMovePitchDrag}
+          onMoveHorizontalDrag={onMoveHorizontalDrag}
         />
       )}
     </svg>

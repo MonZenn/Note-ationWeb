@@ -54,6 +54,9 @@ interface Props {
   onRedo?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
+  totalMeasures?: number;
+  playFromMeasure?: number | 'auto';
+  onChangePlayFromMeasure?: (val: number | 'auto') => void;
 }
 
 export const HeaderBar: React.FC<Props> = ({
@@ -84,6 +87,9 @@ export const HeaderBar: React.FC<Props> = ({
   onRedo,
   canUndo = false,
   canRedo = false,
+  totalMeasures = 1,
+  playFromMeasure = 'auto',
+  onChangePlayFromMeasure,
 }) => {
   const [showIosInstallTip, setShowIosInstallTip] = useState(false);
 
@@ -120,17 +126,40 @@ export const HeaderBar: React.FC<Props> = ({
       {/* Center: Transport, View Switcher, Score Controls & Clipboard */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
         {/* Transport */}
-        <button
-          onClick={onTogglePlay}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all shadow-xs shrink-0 ${
-            isPlaying
-              ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
-              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-          }`}
-        >
-          {isPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-          <span>{isPlaying ? 'Stop (F6)' : 'Play (F5)'}</span>
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={onTogglePlay}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-all shadow-xs shrink-0 ${
+              isPlaying
+                ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+            }`}
+          >
+            {isPlaying ? <Square className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+            <span>{isPlaying ? 'Stop (F6)' : 'Play (F5)'}</span>
+          </button>
+
+          {onChangePlayFromMeasure && (
+            <select
+              aria-label="Play from measure"
+              title="Choose which measure to start playback from (Auto uses cursor or selection)"
+              value={playFromMeasure === 'auto' ? 'auto' : String(playFromMeasure)}
+              onChange={(e) => {
+                const v = e.target.value;
+                onChangePlayFromMeasure(v === 'auto' ? 'auto' : Number(v));
+              }}
+              data-testid="play-from-measure-select"
+              className="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold cursor-pointer focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            >
+              <option value="auto">Auto</option>
+              {Array.from({ length: Math.max(1, totalMeasures) }, (_, m) => (
+                <option key={m} value={m}>
+                  M{m + 1}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
 
         {/* View Mode Segmented Switcher */}
         <div className="flex bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-xs font-medium shrink-0">
