@@ -43,7 +43,7 @@ function strokeToSvgPath(points: InkPoint[]): string {
   return d;
 }
 
-const MULTI_STROKE_COMMIT_MS = 550;
+const MULTI_STROKE_COMMIT_MS = 800;
 
 export const InkOverlaySvg: React.FC<Props> = ({
   width,

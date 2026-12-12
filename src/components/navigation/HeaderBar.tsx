@@ -19,6 +19,8 @@ import {
   Monitor,
   PenTool,
   Smartphone,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 import { ScoreInfo } from '../../types/score';
 
@@ -48,6 +50,10 @@ interface Props {
   canInstallPwa?: boolean;
   isStandalonePwa?: boolean;
   onInstallPwa?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
 }
 
 export const HeaderBar: React.FC<Props> = ({
@@ -74,6 +80,10 @@ export const HeaderBar: React.FC<Props> = ({
   canInstallPwa = false,
   isStandalonePwa = false,
   onInstallPwa,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
 }) => {
   const [showIosInstallTip, setShowIosInstallTip] = useState(false);
 
@@ -82,7 +92,7 @@ export const HeaderBar: React.FC<Props> = ({
       className="bg-slate-950 text-slate-100 px-4 min-h-12 py-1.5 flex items-center justify-between gap-3 border-b border-slate-800/90 select-none no-print print:hidden shadow-sm"
       style={{
         paddingTop: isStandalonePwa
-          ? 'max(env(safe-area-inset-top, 0px), 26px)'
+          ? 'max(env(safe-area-inset-top, 0px), 42px)'
           : 'max(env(safe-area-inset-top, 0px), 6px)',
       }}
     >
@@ -243,8 +253,45 @@ export const HeaderBar: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Right: Device Mode, Draw Mode, PWA Install, File I/O & Help */}
+      {/* Right: Undo/Redo, Device Mode, Draw Mode, PWA Install, File I/O & Help */}
       <div className="flex items-center gap-1.5 shrink-0 relative">
+        {(onUndo || onRedo) && (
+          <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5">
+            {onUndo && (
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={!canUndo}
+                className={`p-1.5 rounded-md transition-colors ${
+                  canUndo
+                    ? 'hover:bg-slate-800 text-slate-200 hover:text-white cursor-pointer'
+                    : 'text-slate-600 cursor-not-allowed'
+                }`}
+                title="Undo (Cmd/Ctrl+Z)"
+                data-testid="header-undo-button"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onRedo && (
+              <button
+                type="button"
+                onClick={onRedo}
+                disabled={!canRedo}
+                className={`p-1.5 rounded-md transition-colors ${
+                  canRedo
+                    ? 'hover:bg-slate-800 text-slate-200 hover:text-white cursor-pointer'
+                    : 'text-slate-600 cursor-not-allowed'
+                }`}
+                title="Redo (Cmd/Ctrl+Shift+Z)"
+                data-testid="header-redo-button"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
         {onToggleDrawMode && (
           <button
             type="button"

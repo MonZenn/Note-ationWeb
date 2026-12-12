@@ -574,6 +574,10 @@ export default function App() {
         canInstallPwa={Boolean(deferredInstallPrompt)}
         isStandalonePwa={isStandalonePwa}
         onInstallPwa={handleInstallPwa}
+        onUndo={() => dispatch({ type: 'UNDO' })}
+        onRedo={() => dispatch({ type: 'REDO' })}
+        canUndo={state.past.length > 0}
+        canRedo={state.future.length > 0}
       />
 
       {/* iPad / Stylus Freehand Draw Mode Bar */}
@@ -626,6 +630,36 @@ export default function App() {
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'UNDO' })}
+              disabled={state.past.length === 0}
+              className={`px-2.5 py-1 rounded-md font-semibold border transition-colors ${
+                state.past.length > 0
+                  ? 'bg-white text-slate-800 border-indigo-200 hover:bg-indigo-100 cursor-pointer'
+                  : 'bg-white/60 text-slate-400 border-slate-200 cursor-not-allowed'
+              }`}
+              title="Undo last action"
+              data-testid="draw-bar-undo"
+            >
+              ↶ Undo
+            </button>
+
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'REDO' })}
+              disabled={state.future.length === 0}
+              className={`px-2 py-1 rounded-md font-semibold border transition-colors ${
+                state.future.length > 0
+                  ? 'bg-white text-slate-800 border-indigo-200 hover:bg-indigo-100 cursor-pointer'
+                  : 'bg-white/60 text-slate-400 border-slate-200 cursor-not-allowed'
+              }`}
+              title="Redo"
+              data-testid="draw-bar-redo"
+            >
+              ↷
+            </button>
 
             <button
               type="button"
