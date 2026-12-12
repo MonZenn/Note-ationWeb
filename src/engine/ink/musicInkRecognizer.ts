@@ -596,7 +596,7 @@ export function recognizeMusicInk(
       !isFilledNotehead(m, scale)
     ) {
       const offset = yToDiatonicOffset(m.cy, centerY, scale);
-      const chordHit = findNearestNote(m.cx, positionedElements, 16 * scale);
+      const chordHit = findNearestNote(m.cx, positionedElements, 8 * scale);
       return {
         kind: 'note',
         duration: 1,
@@ -643,7 +643,7 @@ export function recognizeMusicInk(
           ? m.maxY - 4 * scale
           : m.minY + 4 * scale;
       const offset = yToDiatonicOffset(headY, centerY, scale);
-      const chordHit = findNearestNote(m.cx, positionedElements, 16 * scale);
+      const chordHit = findNearestNote(m.cx, positionedElements, 8 * scale);
       const hasFlag = Math.min(topSpreadX, botSpreadX) >= 5 * scale || m.yReversals >= 1;
       const duration: DurationValue = hasFlag ? 8 : 4;
       return {
@@ -680,7 +680,7 @@ export function recognizeMusicInk(
     // 1L. Forgiving Fallback: compact filled dot/blob drawn on the staff -> Quarter Note at that pitch
     if (isCompactNotehead(m, scale) && Math.abs(m.cy - centerY) <= 45 * scale) {
       const offset = yToDiatonicOffset(m.cy, centerY, scale);
-      const chordHit = findNearestNote(m.cx, positionedElements, 16 * scale);
+      const chordHit = findNearestNote(m.cx, positionedElements, 8 * scale);
       return {
         kind: 'note',
         duration: 4,
@@ -805,7 +805,7 @@ export function recognizeMusicInk(
       }
 
       const offset = yToDiatonicOffset(head.cy, centerY, scale);
-      const chordHit = findNearestNote(head.cx, positionedElements, 16 * scale);
+      const chordHit = findNearestNote(head.cx, positionedElements, 8 * scale);
       return {
         kind: 'note',
         duration,
@@ -849,7 +849,7 @@ export function recognizeMusicInk(
     if (flagStrokes.length >= 1) {
       const duration: DurationValue = flagStrokes.length >= 2 ? 16 : 8;
       const offset = yToDiatonicOffset(headY, centerY, scale);
-      const chordHit = findNearestNote(main.m.cx, positionedElements, 16 * scale);
+      const chordHit = findNearestNote(main.m.cx, positionedElements, 8 * scale);
       return {
         kind: 'note',
         duration,

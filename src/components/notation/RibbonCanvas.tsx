@@ -31,10 +31,11 @@ interface Props {
   staffScale?: number;
   drawMode?: boolean;
   stylusOnly?: boolean;
-  drawTool?: 'ink' | 'lasso';
+  drawTool?: 'ink' | 'lasso' | 'move';
   onInkRecognized?: (staffIndex: number, action: RecognizedInkAction) => void;
   onInkUnrecognized?: () => void;
   onLassoSelect?: (staffIndex: number, range: { startIndex: number; endIndex: number } | null) => void;
+  onMovePitchDrag?: (staffIndex: number, deltaSteps: number, touchedNoteIndex?: number) => void;
 }
 
 export const RibbonCanvas: React.FC<Props> = ({
@@ -65,6 +66,7 @@ export const RibbonCanvas: React.FC<Props> = ({
   onInkRecognized,
   onInkUnrecognized,
   onLassoSelect,
+  onMovePitchDrag,
 }) => {
   const [editingStaffIndex, setEditingStaffIndex] = useState<number | null>(null);
   const [editNameValue, setEditNameValue] = useState<string>('');
@@ -309,6 +311,10 @@ export const RibbonCanvas: React.FC<Props> = ({
                 onLassoSelect={(range) => {
                   onSelectStaff(idx);
                   onLassoSelect?.(idx, range);
+                }}
+                onMovePitchDrag={(deltaSteps, touchedNoteIndex) => {
+                  onSelectStaff(idx);
+                  onMovePitchDrag?.(idx, deltaSteps, touchedNoteIndex);
                 }}
               />
             </div>

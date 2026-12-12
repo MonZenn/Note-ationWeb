@@ -117,6 +117,30 @@ export function resetAudioContextForTesting(): void {
   masterBusNode = null;
 }
 
+/**
+ * Synchronously unlocks the Web Audio AudioContext inside a direct user tap/click gesture.
+ * Critical for iPadOS / iOS Safari & Standalone PWAs where AudioContext remains muted
+ * if only resumed inside async setTimeout playback callbacks.
+ */
+export function unlockAudioContext(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
+    if (typeof ctx.createBuffer === 'function' && typeof ctx.createBufferSource === 'function') {
+      const buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+    }
+  } catch {
+    // Ignore errors in headless/test environments
+  }
+}
+
 function createNoiseTransient(
   ctx: AudioContext,
   durationSec: number,

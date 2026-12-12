@@ -21,7 +21,7 @@ import { TupletDialog } from './components/modals/TupletDialog';
 import { TextCategory, TextElement, TempoElement, KeySignatureElement, BarType, NoteElement } from './types/score';
 import { useKeyboardShortcuts, EntryState } from './hooks/useKeyboardShortcuts';
 import { ScorePlaybackScheduler } from './engine/audio/playback';
-import { playPitchAudition } from './engine/audio/synth';
+import { playPitchAudition, unlockAudioContext } from './engine/audio/synth';
 import { getStaffContextAt } from './utils/pitchUtils';
 import { getMeasureIndexAtCursor } from './engine/layout/measureUtils';
 import { getActiveKeyAndClefAtMeasure } from './engine/layout/geometry';
@@ -81,7 +81,7 @@ export default function App() {
   const [isLyricToolActive, setIsLyricToolActive] = useState<boolean>(false);
   const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => detectInitialDeviceMode());
   const [drawMode, setDrawMode] = useState<boolean>(() => detectInitialDeviceMode() === 'mobile');
-  const [drawTool, setDrawTool] = useState<'ink' | 'lasso'>('ink');
+  const [drawTool, setDrawTool] = useState<'ink' | 'lasso' | 'move'>('ink');
   const [stylusOnly, setStylusOnly] = useState<boolean>(false);
   const [showDrawGuide, setShowDrawGuide] = useState<boolean>(false);
   const [inkToast, setInkToast] = useState<{ label: string; isError?: boolean } | null>(null);
@@ -351,6 +351,7 @@ export default function App() {
     : { clef: 'treble' as const, key: { key: 'C Major', accidentalsCount: 0 } };
 
   const handlePlayToggle = () => {
+    unlockAudioContext();
     if (isPlaying) {
       playbackScheduler.stop();
       setIsPlaying(false);
@@ -627,6 +628,19 @@ export default function App() {
                   data-testid="toggle-lasso-tool"
                 >
                   ✂️ Lasso Select
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawTool('move')}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
+                    drawTool === 'move'
+                      ? 'bg-teal-600 text-white'
+                      : 'text-slate-700 hover:bg-teal-50'
+                  }`}
+                  title="Drag selected notes (or any touched note) vertically up or down to adjust pitch"
+                  data-testid="toggle-move-tool"
+                >
+                  ↕️ Move Pitch
                 </button>
               </div>
             )}
@@ -913,6 +927,19 @@ export default function App() {
               const count = Math.abs(range.endIndex - range.startIndex);
               showInkFeedback(`Selected ${count} element${count === 1 ? '' : 's'}`);
             }
+          }}
+          onMovePitchDrag={(staffIdx, deltaSteps, touchedNoteIndex) => {
+            dispatch({ type: 'SET_ACTIVE_STAFF', index: staffIdx });
+            if (
+              (!state.selectedRange || state.selectedRange.startIndex === state.selectedRange.endIndex) &&
+              touchedNoteIndex !== undefined
+            ) {
+              dispatch({
+                type: 'SET_SELECTION_RANGE',
+                range: { startIndex: touchedNoteIndex, endIndex: touchedNoteIndex + 1 },
+              });
+            }
+            dispatch({ type: 'BATCH_TRANSPOSE', delta: deltaSteps });
           }}
         />
       ) : (

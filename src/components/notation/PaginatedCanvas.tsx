@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { Score, FontSetting } from '../../types/score';
 import {
   wrapScoreIntoPages,
@@ -17,7 +17,8 @@ import {
   calculatePitchY,
 } from '../../engine/layout/geometry';
 import { StaffSvg } from './StaffSvg';
-import { Printer } from 'lucide-react';
+import { Printer, FileDown } from 'lucide-react';
+import { exportSheetPagesToPdf } from '../../engine/export/pdfExport';
 
 interface Props {
   score: Score;
@@ -81,7 +82,30 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
     }
   }, [playbackCursor, pages, score.staves]);
 
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  const isStandalonePwa =
+    typeof window !== 'undefined' &&
+    ((navigator as unknown as { standalone?: boolean }).standalone === true ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches));
+
+  const handleExportPdf = async () => {
+    if (!scrollContainerRef.current || isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      await exportSheetPagesToPdf(scrollContainerRef.current, score.info.title || 'Untitled_Score');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   const handlePrint = () => {
+    // On iPadOS / iOS Standalone PWA, window.print() is a silent no-op in WebKit's webapp shell.
+    // Generate a real PDF and open the native Share Sheet (AirPrint / Save to Files) instead!
+    if (isStandalonePwa) {
+      void handleExportPdf();
+      return;
+    }
     window.print();
   };
 
@@ -91,9 +115,20 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
       data-testid="paginated-scroll-container"
       className="flex-1 overflow-y-auto bg-slate-200 p-8 flex flex-col items-center gap-6 print:bg-white print:p-0 print:overflow-visible"
     >
-      {/* Print Trigger Button */}
-      <div className="flex justify-end no-print print:hidden" style={{ width: `${pageDims.widthPx}px` }}>
+      {/* Print & Direct PDF Export Buttons */}
+      <div className="flex justify-end gap-2 no-print print:hidden" style={{ width: `${pageDims.widthPx}px` }}>
         <button
+          type="button"
+          onClick={handleExportPdf}
+          disabled={isExportingPdf}
+          data-testid="export-pdf-button"
+          className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded shadow hover:bg-blue-700 disabled:opacity-60 font-medium text-sm cursor-pointer transition-colors"
+        >
+          <FileDown className="w-4 h-4" />
+          <span>{isExportingPdf ? 'Generating PDF...' : 'Save / Share PDF'}</span>
+        </button>
+        <button
+          type="button"
           onClick={handlePrint}
           className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded shadow hover:bg-slate-800 font-medium text-sm cursor-pointer transition-colors"
         >

@@ -92,7 +92,9 @@ export const HeaderBar: React.FC<Props> = ({
       className="bg-slate-950 text-slate-100 px-4 min-h-12 py-1.5 flex items-center justify-between gap-3 border-b border-slate-800/90 select-none no-print print:hidden shadow-sm"
       style={{
         paddingTop: isStandalonePwa
-          ? 'max(env(safe-area-inset-top, 0px), 42px)'
+          ? 'max(calc(env(safe-area-inset-top, 0px) + 28px), 58px)'
+          : deviceMode === 'mobile'
+          ? 'max(env(safe-area-inset-top, 0px), 24px)'
           : 'max(env(safe-area-inset-top, 0px), 6px)',
       }}
     >
