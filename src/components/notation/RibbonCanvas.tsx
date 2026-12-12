@@ -31,8 +31,10 @@ interface Props {
   staffScale?: number;
   drawMode?: boolean;
   stylusOnly?: boolean;
+  drawTool?: 'ink' | 'lasso';
   onInkRecognized?: (staffIndex: number, action: RecognizedInkAction) => void;
   onInkUnrecognized?: () => void;
+  onLassoSelect?: (staffIndex: number, range: { startIndex: number; endIndex: number } | null) => void;
 }
 
 export const RibbonCanvas: React.FC<Props> = ({
@@ -59,8 +61,10 @@ export const RibbonCanvas: React.FC<Props> = ({
   staffScale = 1.0,
   drawMode = false,
   stylusOnly = false,
+  drawTool = 'ink',
   onInkRecognized,
   onInkUnrecognized,
+  onLassoSelect,
 }) => {
   const [editingStaffIndex, setEditingStaffIndex] = useState<number | null>(null);
   const [editNameValue, setEditNameValue] = useState<string>('');
@@ -296,11 +300,16 @@ export const RibbonCanvas: React.FC<Props> = ({
                 activeNotehead={idx === activeStaffIndex ? activeNotehead : undefined}
                 drawMode={drawMode}
                 stylusOnly={stylusOnly}
+                drawTool={drawTool}
                 onInkRecognized={(action) => {
                   onSelectStaff(idx);
                   onInkRecognized?.(idx, action);
                 }}
                 onInkUnrecognized={onInkUnrecognized}
+                onLassoSelect={(range) => {
+                  onSelectStaff(idx);
+                  onLassoSelect?.(idx, range);
+                }}
               />
             </div>
           ))}

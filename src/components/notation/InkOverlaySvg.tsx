@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ClefType, MusicElement } from '../../types/score';
-import { calculatePitchY } from '../../engine/layout/geometry';
+import { calculatePitchY, getElementVisualCenterX } from '../../engine/layout/geometry';
 import {
   InkPoint,
   InkStroke,
@@ -20,8 +20,10 @@ interface Props {
   clef: ClefType;
   positionedElements: { element: MusicElement; x: number; width: number }[];
   stylusOnly?: boolean;
+  drawTool?: 'ink' | 'lasso';
   onRecognized: (action: RecognizedInkAction) => void;
   onUnrecognized?: () => void;
+  onLassoSelect?: (range: { startIndex: number; endIndex: number } | null) => void;
 }
 
 function strokeToSvgPath(points: InkPoint[]): string {
@@ -51,8 +53,10 @@ export const InkOverlaySvg: React.FC<Props> = ({
   clef,
   positionedElements,
   stylusOnly = false,
+  drawTool = 'ink',
   onRecognized,
   onUnrecognized,
+  onLassoSelect,
 }) => {
   const [strokes, setStrokes] = useState<InkStroke[]>([]);
   const [activeStroke, setActiveStroke] = useState<InkPoint[] | null>(null);
@@ -137,13 +141,17 @@ export const InkOverlaySvg: React.FC<Props> = ({
     const pt = getLocalPoint(e);
     setActiveStroke([pt]);
 
-    const offset = yToDiatonicOffset(pt.y, centerY, scale);
-    setLiveSnap({
-      x: pt.x,
-      y: calculatePitchY(centerY, offset, scale),
-      offset,
-      label: diatonicOffsetToPitchLabel(offset, clef),
-    });
+    if (drawTool === 'ink') {
+      const offset = yToDiatonicOffset(pt.y, centerY, scale);
+      setLiveSnap({
+        x: pt.x,
+        y: calculatePitchY(centerY, offset, scale),
+        offset,
+        label: diatonicOffsetToPitchLabel(offset, clef),
+      });
+    } else {
+      setLiveSnap(null);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGRectElement>) => {
@@ -159,13 +167,15 @@ export const InkOverlaySvg: React.FC<Props> = ({
       return [...prev, pt];
     });
 
-    const offset = yToDiatonicOffset(pt.y, centerY, scale);
-    setLiveSnap({
-      x: pt.x,
-      y: calculatePitchY(centerY, offset, scale),
-      offset,
-      label: diatonicOffsetToPitchLabel(offset, clef),
-    });
+    if (drawTool === 'ink') {
+      const offset = yToDiatonicOffset(pt.y, centerY, scale);
+      setLiveSnap({
+        x: pt.x,
+        y: calculatePitchY(centerY, offset, scale),
+        offset,
+        label: diatonicOffsetToPitchLabel(offset, clef),
+      });
+    }
   };
 
   const handlePointerUpOrCancel = (e: React.PointerEvent<SVGRectElement>) => {
@@ -179,6 +189,33 @@ export const InkOverlaySvg: React.FC<Props> = ({
     setLiveSnap(null);
 
     if (!finishedPoints || finishedPoints.length === 0) return;
+
+    // Lasso Selection Pen: select all elements enclosed horizontally by the drawn border
+    if (drawTool === 'lasso') {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const p of finishedPoints) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+      }
+      const pad = 6 * scale;
+      const matchedIndices: number[] = [];
+      positionedElements.forEach((item, idx) => {
+        const cx = getElementVisualCenterX(item.element, item.x);
+        if (cx >= minX - pad && cx <= maxX + pad) {
+          matchedIndices.push(idx);
+        }
+      });
+      if (matchedIndices.length > 0) {
+        onLassoSelect?.({
+          startIndex: matchedIndices[0],
+          endIndex: matchedIndices[matchedIndices.length - 1] + 1,
+        });
+      } else {
+        onLassoSelect?.(null);
+      }
+      return;
+    }
 
     const nextBatch = [...strokesRef.current, { points: finishedPoints }];
     strokesRef.current = nextBatch;
@@ -253,16 +290,18 @@ export const InkOverlaySvg: React.FC<Props> = ({
         />
       ))}
 
-      {/* Active stroke being drawn */}
+      {/* Active stroke being drawn (dashed blue fill for Lasso, solid ink for Draw) */}
       {activeStroke && (
         <path
-          d={strokeToSvgPath(activeStroke)}
-          fill="none"
-          stroke="#1d4ed8"
-          strokeWidth={Math.max(2.2, 2.6 * scale)}
+          d={drawTool === 'lasso' ? `${strokeToSvgPath(activeStroke)} Z` : strokeToSvgPath(activeStroke)}
+          fill={drawTool === 'lasso' ? 'rgba(59, 130, 246, 0.14)' : 'none'}
+          stroke={drawTool === 'lasso' ? '#2563eb' : '#1d4ed8'}
+          strokeWidth={Math.max(2, (drawTool === 'lasso' ? 2.0 : 2.6) * scale)}
+          strokeDasharray={drawTool === 'lasso' ? '5 3' : undefined}
           strokeLinecap="round"
           strokeLinejoin="round"
           className="pointer-events-none"
+          data-testid={drawTool === 'lasso' ? 'ink-lasso-path' : 'ink-active-path'}
         />
       )}
 

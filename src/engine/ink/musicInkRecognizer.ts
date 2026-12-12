@@ -87,6 +87,20 @@ export type RecognizedInkAction =
       label: string;
     }
   | {
+      kind: 'tuplet';
+      actual: number;
+      normal: number;
+      startIndex: number;
+      endIndex: number;
+      label: string;
+    }
+  | {
+      kind: 'upgrade-duration';
+      targetIndex: number;
+      duration: DurationValue;
+      label: string;
+    }
+  | {
       kind: 'erase';
       targetIndex: number;
       label: string;
@@ -252,7 +266,11 @@ function findNearestElement(
 }
 
 function isVerticalStroke(m: StrokeMetrics, scale: number): boolean {
-  return m.height >= 16 * scale && m.height >= Math.max(1, m.width) * 1.75;
+  return m.height >= 14 * scale && m.height >= Math.max(1, m.width) * 1.4;
+}
+
+function isCombinedHeadStemStroke(m: StrokeMetrics, scale: number): boolean {
+  return m.height >= 18 * scale && m.height >= Math.max(1, m.width) * 0.95 && m.width <= 26 * scale;
 }
 
 function isHorizontalStroke(m: StrokeMetrics, scale: number): boolean {
@@ -304,6 +322,7 @@ export function shouldCommitImmediately(strokes: InkStroke[], ctx: InkStaffConte
     action.kind === 'beam' ||
     action.kind === 'slur' ||
     action.kind === 'tie' ||
+    action.kind === 'tuplet' ||
     action.kind === 'dot' ||
     action.kind === 'articulation' ||
     action.kind === 'open-lyric'
@@ -346,10 +365,10 @@ export function recognizeMusicInk(
     }
 
     // 1B. Tiny Tap / Dot (staccato, augmentation dot, or lyric tap below staff)
-    if (Math.max(m.width, m.height) <= 10 * scale) {
+    if (Math.max(m.width, m.height) <= 8.5 * scale) {
       // Tap in lyric zone below staff -> open inline lyric input for note above
       if (m.cy >= centerY + 28 * scale) {
-        const noteTarget = findNearestNote(m.cx, positionedElements, 22 * scale);
+        const noteTarget = findNearestNote(m.cx, positionedElements, 24 * scale);
         if (noteTarget) {
           return {
             kind: 'open-lyric',
@@ -366,10 +385,10 @@ export function recognizeMusicInk(
         if (item.element.type !== 'note') continue;
         const noteCx = getElementVisualCenterX(item.element, item.x);
         const dx = m.cx - noteCx;
-        if (dx >= 5 * scale && dx <= 22 * scale) {
+        if (dx >= 5 * scale && dx <= 24 * scale) {
           const noteEl = item.element as NoteElement;
           const nearPitch = noteEl.pitches.some(
-            (p) => Math.abs(m.cy - calculatePitchY(centerY, p.diatonicOffset, scale)) <= 10 * scale
+            (p) => Math.abs(m.cy - calculatePitchY(centerY, p.diatonicOffset, scale)) <= 11 * scale
           );
           if (nearPitch) {
             return {
@@ -382,7 +401,7 @@ export function recognizeMusicInk(
       }
 
       // Check for staccato dot (directly above or below an existing notehead)
-      const nearNote = findNearestNote(m.cx, positionedElements, 15 * scale);
+      const nearNote = findNearestNote(m.cx, positionedElements, 18 * scale);
       if (nearNote) {
         return {
           kind: 'articulation',
@@ -422,14 +441,14 @@ export function recognizeMusicInk(
     }
 
     // 1D. Wide Horizontal Stroke Across 2+ Notes: Beam OR Slur/Tie
-    if (m.width >= 26 * scale) {
+    if (m.width >= 24 * scale) {
       const spannedNotes = positionedElements
         .map((item, idx) => ({ item, idx, cx: getElementVisualCenterX(item.element, item.x) }))
         .filter(
           (entry) =>
             entry.item.element.type === 'note' &&
-            entry.cx >= m.minX - 10 * scale &&
-            entry.cx <= m.maxX + 10 * scale
+            entry.cx >= m.minX - 14 * scale &&
+            entry.cx <= m.maxX + 14 * scale
         );
 
       if (spannedNotes.length >= 2) {
@@ -439,7 +458,7 @@ export function recognizeMusicInk(
         const archHeight = Math.abs(midPt.y - expectedMidY);
         const slope = Math.abs(m.last.y - m.first.y) / Math.max(1, m.width);
 
-        if (archHeight >= 6 * scale && m.width >= 30 * scale) {
+        if (archHeight >= 4.5 * scale && m.width >= 26 * scale) {
           const firstIdx = spannedNotes[0].idx;
           const lastIdx = spannedNotes[spannedNotes.length - 1].idx;
           // If exactly 2 adjacent notes share a pitch, it's a Tie; otherwise Slur
@@ -462,12 +481,49 @@ export function recognizeMusicInk(
         }
 
         // Straightish line across stem tips -> Beam
-        if (archHeight < 6 * scale && slope <= 0.5) {
+        if (archHeight < 5.5 * scale && slope <= 0.55) {
           return {
             kind: 'beam',
             startIndex: spannedNotes[0].idx,
             endIndex: spannedNotes[spannedNotes.length - 1].idx,
             label: 'Beam Notes',
+          };
+        }
+      }
+    }
+
+    // 1D2. Hand-drawn Triplet "3" above or below a group of 3 notes
+    if (
+      (m.cy < centerY - 14 * scale || m.cy > centerY + 14 * scale) &&
+      m.height >= 10 * scale &&
+      m.height <= 30 * scale &&
+      m.width >= 5 * scale &&
+      m.width <= 22 * scale &&
+      m.xReversals >= 2
+    ) {
+      const noteEntries = positionedElements
+        .map((item, idx) => ({ item, idx, cx: getElementVisualCenterX(item.element, item.x) }))
+        .filter((e) => e.item.element.type === 'note');
+      if (noteEntries.length >= 3) {
+        // Find the 3-note window whose horizontal center is closest to the drawn '3'
+        let bestWin: { startIdx: number; endIdx: number; dist: number } | null = null;
+        for (let i = 0; i <= noteEntries.length - 3; i++) {
+          const wStart = noteEntries[i];
+          const wEnd = noteEntries[i + 2];
+          const wMidX = (wStart.cx + wEnd.cx) / 2;
+          const dist = Math.abs(m.cx - wMidX);
+          if (dist <= 45 * scale && (!bestWin || dist < bestWin.dist)) {
+            bestWin = { startIdx: wStart.idx, endIdx: wEnd.idx, dist };
+          }
+        }
+        if (bestWin) {
+          return {
+            kind: 'tuplet',
+            actual: 3,
+            normal: 2,
+            startIndex: bestWin.startIdx,
+            endIndex: bestWin.endIdx,
+            label: 'Triplet (3:2)',
           };
         }
       }
@@ -587,7 +643,7 @@ export function recognizeMusicInk(
           : m.minY + 4 * scale;
       const offset = yToDiatonicOffset(headY, centerY, scale);
       const chordHit = findNearestNote(m.cx, positionedElements, 16 * scale);
-      const hasFlag = Math.min(topSpreadX, botSpreadX) >= 6 * scale;
+      const hasFlag = Math.min(topSpreadX, botSpreadX) >= 5 * scale || m.yReversals >= 1;
       const duration: DurationValue = hasFlag ? 8 : 4;
       return {
         kind: 'note',
@@ -597,6 +653,27 @@ export function recognizeMusicInk(
         ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
         label: `${chordHit ? 'Chord ' : ''}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
       };
+    }
+
+    // 1K. Short diagonal flag flick directly next to an existing note's stem -> upgrade duration (4 -> 8 -> 16)
+    if (
+      m.width >= 5 * scale &&
+      m.width <= 22 * scale &&
+      m.height >= 4 * scale &&
+      m.height <= 22 * scale &&
+      m.last.x > m.first.x
+    ) {
+      const nearNote = findNearestNote(m.first.x, positionedElements, 18 * scale);
+      if (nearNote && nearNote.item.element.type === 'note') {
+        const curDur = (nearNote.item.element as NoteElement).duration;
+        const nextDur: DurationValue = curDur <= 4 ? 8 : curDur === 8 ? 16 : 32;
+        return {
+          kind: 'upgrade-duration',
+          targetIndex: nearNote.index,
+          duration: nextDur,
+          label: `Flag -> ${durationLabel(nextDur)}`,
+        };
+      }
     }
 
     return null;
@@ -653,12 +730,19 @@ export function recognizeMusicInk(
     const stem = metrics[stemIdx];
     const otherIndices = metrics.map((_, i) => i).filter((i) => i !== stemIdx);
 
-    // Find notehead candidate among remaining strokes (compact stroke near top or bottom of stem)
+    // Find notehead candidate among remaining strokes (compact closed/curved head near top or bottom of stem;
+    // exclude straight diagonal flag flicks so combined head+stem + flag(s) falls through to 2D)
     let headIdx = -1;
     let bestHeadScore = Infinity;
     for (const idx of otherIndices) {
       const m = metrics[idx];
       if (!isCompactNotehead(m, scale)) continue;
+      const isStraightDiagonalFlag =
+        m.width >= 6 * scale &&
+        m.height >= 4 * scale &&
+        m.startEndDist >= m.pathLength * 0.85 &&
+        m.last.x > m.first.x;
+      if (isStraightDiagonalFlag) continue;
       const distToTop = Math.abs(m.cy - stem.minY);
       const distToBot = Math.abs(m.cy - stem.maxY);
       const endDist = Math.min(distToTop, distToBot);
@@ -689,13 +773,13 @@ export function recognizeMusicInk(
         };
       }
 
-      // Count flag strokes near the opposite end of the stem from the notehead
+      // Count flag strokes near the opposite end of the stem from the notehead (generous tolerance for hand-drawn flags)
       const headAtBottom = Math.abs(head.cy - stem.maxY) <= Math.abs(head.cy - stem.minY);
       const flagEndY = headAtBottom ? stem.minY : stem.maxY;
       const flagIndices = otherIndices.filter((idx) => {
         if (idx === headIdx) return false;
         const m = metrics[idx];
-        return Math.abs(m.cy - flagEndY) <= stem.height * 0.55;
+        return Math.abs(m.cy - flagEndY) <= Math.max(16 * scale, stem.height * 0.78);
       });
 
       let duration: DurationValue;
@@ -714,6 +798,50 @@ export function recognizeMusicInk(
         duration,
         diatonicOffset: offset,
         insertIndex: findInsertIndex(head.cx, positionedElements),
+        ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
+        label: `${chordHit ? 'Chord ' : ''}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
+      };
+    }
+  }
+
+  // 2D. Combined Head+Stem Stroke (drawn in 1 stroke) + 1 or 2 Flag Strokes -> 8th or 16th Note!
+  const combinedCandidates = metrics
+    .map((m, idx) => ({ m, idx }))
+    .filter(({ m }) => isCombinedHeadStemStroke(m, scale));
+
+  if (combinedCandidates.length >= 1 && validStrokes.length >= 2) {
+    const main = combinedCandidates.reduce((best, cur) => (cur.m.height > best.m.height ? cur : best));
+    const mainPts = validStrokes[main.idx].points;
+    const midY = main.m.cy;
+    const topPts = mainPts.filter((p) => p.y < midY);
+    const botPts = mainPts.filter((p) => p.y >= midY);
+    const topSpread =
+      topPts.length > 0 ? Math.max(...topPts.map((p) => p.x)) - Math.min(...topPts.map((p) => p.x)) : 0;
+    const botSpread =
+      botPts.length > 0 ? Math.max(...botPts.map((p) => p.x)) - Math.min(...botPts.map((p) => p.x)) : 0;
+
+    const headAtBottom = botSpread >= topSpread;
+    const headY = headAtBottom ? main.m.maxY - 4 * scale : main.m.minY + 4 * scale;
+    const flagEndY = headAtBottom ? main.m.minY : main.m.maxY;
+
+    const flagStrokes = metrics
+      .map((m, idx) => ({ m, idx }))
+      .filter(
+        ({ m, idx }) =>
+          idx !== main.idx &&
+          Math.abs(m.cy - flagEndY) <= Math.max(18 * scale, main.m.height * 0.8) &&
+          Math.max(m.width, m.height) <= 26 * scale
+      );
+
+    if (flagStrokes.length >= 1) {
+      const duration: DurationValue = flagStrokes.length >= 2 ? 16 : 8;
+      const offset = yToDiatonicOffset(headY, centerY, scale);
+      const chordHit = findNearestNote(main.m.cx, positionedElements, 16 * scale);
+      return {
+        kind: 'note',
+        duration,
+        diatonicOffset: offset,
+        insertIndex: findInsertIndex(main.m.cx, positionedElements),
         ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
         label: `${chordHit ? 'Chord ' : ''}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
       };

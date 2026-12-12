@@ -78,7 +78,14 @@ export const HeaderBar: React.FC<Props> = ({
   const [showIosInstallTip, setShowIosInstallTip] = useState(false);
 
   return (
-    <header className="bg-slate-950 text-slate-100 px-4 h-12 flex items-center justify-between gap-3 border-b border-slate-800/90 select-none no-print print:hidden shadow-sm">
+    <header
+      className="bg-slate-950 text-slate-100 px-4 min-h-12 py-1.5 flex items-center justify-between gap-3 border-b border-slate-800/90 select-none no-print print:hidden shadow-sm"
+      style={{
+        paddingTop: isStandalonePwa
+          ? 'max(env(safe-area-inset-top, 0px), 26px)'
+          : 'max(env(safe-area-inset-top, 0px), 6px)',
+      }}
+    >
       {/* Left: Brand & Score Title */}
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex items-center gap-2 shrink-0">

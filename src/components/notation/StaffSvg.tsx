@@ -81,8 +81,10 @@ interface Props {
   svgHeightOverride?: number;
   drawMode?: boolean;
   stylusOnly?: boolean;
+  drawTool?: 'ink' | 'lasso';
   onInkRecognized?: (action: RecognizedInkAction) => void;
   onInkUnrecognized?: () => void;
+  onLassoSelect?: (range: { startIndex: number; endIndex: number } | null) => void;
 }
 
 export const StaffSvg: React.FC<Props> = ({
@@ -124,8 +126,10 @@ export const StaffSvg: React.FC<Props> = ({
   svgHeightOverride,
   drawMode = false,
   stylusOnly = false,
+  drawTool = 'ink',
   onInkRecognized,
   onInkUnrecognized,
+  onLassoSelect,
 }) => {
   const effectiveStaff: Staff = staff
     ? {
@@ -1678,7 +1682,7 @@ export const StaffSvg: React.FC<Props> = ({
         </>
       )}
 
-      {/* Freehand Ink Drawing Overlay (iPad / Stylus / Touch / Mouse) */}
+      {/* Freehand Ink Drawing & Lasso Selection Overlay (iPad / Stylus / Touch / Mouse) */}
       {drawMode && onInkRecognized && (
         <InkOverlaySvg
           width={width}
@@ -1688,8 +1692,10 @@ export const StaffSvg: React.FC<Props> = ({
           clef={effectiveStaff.initialClef}
           positionedElements={positionedElements}
           stylusOnly={stylusOnly}
+          drawTool={drawTool}
           onRecognized={onInkRecognized}
           onUnrecognized={onInkUnrecognized}
+          onLassoSelect={onLassoSelect}
         />
       )}
     </svg>

@@ -81,6 +81,7 @@ export default function App() {
   const [isLyricToolActive, setIsLyricToolActive] = useState<boolean>(false);
   const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => detectInitialDeviceMode());
   const [drawMode, setDrawMode] = useState<boolean>(() => detectInitialDeviceMode() === 'mobile');
+  const [drawTool, setDrawTool] = useState<'ink' | 'lasso'>('ink');
   const [stylusOnly, setStylusOnly] = useState<boolean>(false);
   const [showDrawGuide, setShowDrawGuide] = useState<boolean>(false);
   const [inkToast, setInkToast] = useState<{ label: string; isError?: boolean } | null>(null);
@@ -278,6 +279,26 @@ export default function App() {
           dispatch({ type: 'BATCH_SET_DURATION', duration: 8 });
         }
         dispatch({ type: 'BATCH_TOGGLE_BEAM' });
+        dispatch({ type: 'CLEAR_SELECTION' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'tuplet': {
+        dispatch({
+          type: 'SET_SELECTION_RANGE',
+          range: { startIndex: action.startIndex, endIndex: action.endIndex + 1 },
+        });
+        dispatch({ type: 'BATCH_TOGGLE_TUPLET', actual: action.actual, normal: action.normal });
+        dispatch({ type: 'CLEAR_SELECTION' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'upgrade-duration': {
+        dispatch({
+          type: 'SET_SELECTION_RANGE',
+          range: { startIndex: action.targetIndex, endIndex: action.targetIndex + 1 },
+        });
+        dispatch({ type: 'BATCH_SET_DURATION', duration: action.duration });
         dispatch({ type: 'CLEAR_SELECTION' });
         showInkFeedback(action.label);
         break;
@@ -572,8 +593,39 @@ export default function App() {
               }`}
               data-testid="toggle-draw-mode"
             >
-              {drawMode ? '✏️ Draw Mode: ON' : '✏️ Draw Mode: OFF'}
+              {drawMode ? '✏️ Draw: ON' : '✏️ Draw: OFF'}
             </button>
+
+            {/* Ink Pen vs Lasso Selecting Pen */}
+            {drawMode && (
+              <div className="flex items-center bg-white border border-indigo-200 rounded-md p-0.5 shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setDrawTool('ink')}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
+                    drawTool === 'ink'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-700 hover:bg-indigo-50'
+                  }`}
+                  data-testid="toggle-ink-tool"
+                >
+                  Ink Pen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawTool('lasso')}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
+                    drawTool === 'lasso'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-700 hover:bg-blue-50'
+                  }`}
+                  title="Draw a border around notes/elements to select them all at once"
+                  data-testid="toggle-lasso-tool"
+                >
+                  ✂️ Lasso Select
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -598,9 +650,26 @@ export default function App() {
               Stroke Guide ▾
             </button>
 
-            <span className="text-[11px] text-indigo-800/80 hidden md:inline">
-              Draw notes, bars, beams, slurs, ♯/♭/♮, staccato, or scribble to erase · Tap below a note for lyrics
-            </span>
+            {/* One-tap batch actions whenever elements are lasso-selected */}
+            {state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex && (
+              <div
+                className="flex items-center gap-1 bg-blue-100/90 border border-blue-300 rounded-md px-2 py-0.5"
+                data-testid="lasso-quick-actions"
+              >
+                <span className="text-[11px] font-bold text-blue-900 mr-1">
+                  {Math.abs(state.selectedRange.endIndex - state.selectedRange.startIndex)} selected:
+                </span>
+                <button type="button" onClick={() => dispatch({ type: 'BATCH_SET_DURATION', duration: 8 })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">8th</button>
+                <button type="button" onClick={() => dispatch({ type: 'BATCH_SET_DURATION', duration: 16 })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">16th</button>
+                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_BEAM' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Beam</button>
+                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_TUPLET', actual: 3, normal: 2 })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">3:2</button>
+                <button type="button" onClick={() => dispatch({ type: 'TOGGLE_SLUR_RANGE' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Slur</button>
+                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_NOTE_EXPRESSION', expression: 'staccato' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Stacc.</button>
+                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_NOTE_EXPRESSION', expression: 'accent' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Accent</button>
+                <button type="button" onClick={() => dispatch({ type: 'BATCH_DELETE' })} className="px-1.5 py-0.5 rounded bg-red-50 hover:bg-red-600 hover:text-white text-red-700 font-semibold border border-red-200 cursor-pointer">Delete</button>
+                <button type="button" onClick={() => dispatch({ type: 'CLEAR_SELECTION' })} className="px-1.5 py-0.5 rounded bg-white/80 hover:bg-slate-200 text-slate-600 font-semibold cursor-pointer">✕</button>
+              </div>
+            )}
           </div>
 
           {inkToast && (
@@ -800,8 +869,17 @@ export default function App() {
           staffScale={deviceMode === 'mobile' ? 1.3 : 1.0}
           drawMode={drawMode}
           stylusOnly={stylusOnly}
+          drawTool={drawTool}
           onInkRecognized={handleInkRecognized}
           onInkUnrecognized={() => showInkFeedback('Stroke not recognized — try Stroke Guide', true)}
+          onLassoSelect={(staffIdx, range) => {
+            dispatch({ type: 'SET_ACTIVE_STAFF', index: staffIdx });
+            dispatch({ type: 'SET_SELECTION_RANGE', range });
+            if (range) {
+              const count = Math.abs(range.endIndex - range.startIndex);
+              showInkFeedback(`Selected ${count} element${count === 1 ? '' : 's'}`);
+            }
+          }}
         />
       ) : (
         <PaginatedCanvas score={state.present} playbackCursor={playbackCursor} />
