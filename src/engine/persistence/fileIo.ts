@@ -14,8 +14,13 @@ import {
   TempoBaseDuration,
   TempoDisplayMode,
   ScoreFontCategory,
+  HeaderCompactness,
   OttavaType,
   LyricPart,
+  NoteheadType,
+  StemDirection,
+  TupletDisplayMode,
+  TupletPlacement,
 } from '../../types/score';
 
 export const VALID_SCORE_FONT_CATEGORIES: Set<ScoreFontCategory> = new Set([
@@ -39,7 +44,7 @@ export const VALID_TEMPO_DISPLAY_MODES: Set<TempoDisplayMode> = new Set([
 ]);
 const NOTE_BOOLEAN_EXPRESSIONS = ['staccato', 'tenuto', 'accent', 'marcato', 'staccatissimo', 'fermata'] as const;
 
-const VALID_CLEFS: Set<ClefType> = new Set(['treble', 'bass', 'alto', 'tenor']);
+const VALID_CLEFS: Set<ClefType> = new Set(['treble', 'bass', 'alto', 'tenor', 'percussion']);
 const VALID_MEASURE_NUMBERING: Set<MeasureNumberingMode> = new Set([
   'system-start',
   'all-measures',
@@ -59,6 +64,17 @@ const VALID_INSTRUMENTS: Set<InstrumentType> = new Set([
   'bagpipe',
   'trumpet',
   'tuba',
+  'drum-kit',
+  'percussion',
+  'timpani',
+  'xylophone',
+  'vibraphone',
+  'glockenspiel',
+]);
+export const VALID_HEADER_COMPACTNESS: Set<HeaderCompactness> = new Set([
+  'compact',
+  'standard',
+  'spacious',
 ]);
 const VALID_SLUR_DIRECTIONS: Set<SlurDirection> = new Set(['auto', 'above', 'below']);
 const VALID_BEAM_MODES: Set<BeamMode> = new Set(['auto', 'break', 'join']);
@@ -80,6 +96,19 @@ const VALID_GLISSANDO_STYLES: Set<GlissandoStyle> = new Set(['wavy', 'straight']
 const VALID_GLISSANDO_TEXTS: Set<string> = new Set(['gliss.', 'port.', 'none']);
 const VALID_TEXT_CATEGORIES: Set<TextCategory> = new Set(['chord', 'part', 'note']);
 const VALID_TEXT_PLACEMENTS: Set<TextPlacement> = new Set(['above', 'below']);
+const VALID_NOTEHEAD_TYPES: Set<NoteheadType> = new Set([
+  'standard',
+  'diamond',
+  'x',
+  'circle-x',
+  'triangle',
+  'slash',
+  'square',
+  'chant',
+]);
+const VALID_STEM_DIRECTIONS: Set<StemDirection> = new Set(['auto', 'up', 'down', 'none']);
+export const VALID_TUPLET_DISPLAY_MODES: Set<TupletDisplayMode> = new Set(['number', 'ratio', 'ratio-note']);
+export const VALID_TUPLET_PLACEMENTS: Set<TupletPlacement> = new Set(['auto', 'above', 'below']);
 
 export function validateElement(elem: unknown): boolean {
   if (!elem || typeof elem !== 'object') return false;
@@ -196,6 +225,15 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
       if (ps.pageHeightMm !== undefined && (typeof ps.pageHeightMm !== 'number' || !Number.isFinite(ps.pageHeightMm) || ps.pageHeightMm <= 0)) {
         return { success: false, error: 'Invalid "pageSetup.pageHeightMm": expected a positive number.' };
       }
+      if (ps.headerSpacing !== undefined && (typeof ps.headerSpacing !== 'number' || !Number.isFinite(ps.headerSpacing) || ps.headerSpacing < 0)) {
+        return { success: false, error: 'Invalid "pageSetup.headerSpacing": expected a non-negative number.' };
+      }
+      if (ps.headerCompactness !== undefined && !VALID_HEADER_COMPACTNESS.has(ps.headerCompactness as HeaderCompactness)) {
+        return {
+          success: false,
+          error: `Invalid "pageSetup.headerCompactness" '${ps.headerCompactness}'. Expected one of: ${Array.from(VALID_HEADER_COMPACTNESS).join(', ')}.`,
+        };
+      }
       if (ps.margins !== undefined) {
         if (!ps.margins || typeof ps.margins !== 'object' || Array.isArray(ps.margins)) {
           return { success: false, error: 'Invalid "pageSetup.margins": expected an object.' };
@@ -259,7 +297,14 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
       if (!VALID_CLEFS.has(staff.initialClef as ClefType)) {
         return {
           success: false,
-          error: `Invalid staff at index ${i}: invalid "initialClef" '${staff.initialClef}'. Expected one of: treble, bass, alto, tenor.`,
+          error: `Invalid staff at index ${i}: invalid "initialClef" '${staff.initialClef}'. Expected one of: treble, bass, alto, tenor, percussion.`,
+        };
+      }
+
+      if (staff.linesCount !== undefined && (typeof staff.linesCount !== 'number' || !Number.isInteger(staff.linesCount) || staff.linesCount < 1 || staff.linesCount > 5)) {
+        return {
+          success: false,
+          error: `Invalid staff at index ${i}: "linesCount" must be an integer between 1 and 5.`,
         };
       }
 
@@ -276,6 +321,10 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
 
       if (staff.beamWithNext !== undefined && typeof staff.beamWithNext !== 'boolean') {
         return { success: false, error: `Invalid staff at index ${i}: "beamWithNext" must be a boolean.` };
+      }
+
+      if (staff.lyricPlacement !== undefined && staff.lyricPlacement !== 'above' && staff.lyricPlacement !== 'below') {
+        return { success: false, error: `Invalid staff at index ${i}: "lyricPlacement" must be 'above' or 'below'.` };
       }
 
       if (staff.lyrics !== undefined) {
@@ -324,6 +373,31 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
       for (let j = 0; j < staff.elements.length; j++) {
         const elem = staff.elements[j];
         if (elem && typeof elem === 'object' && elem.type === 'note') {
+          if (elem.notehead !== undefined && !VALID_NOTEHEAD_TYPES.has(elem.notehead as NoteheadType)) {
+            return {
+              success: false,
+              error: `Invalid note at staff ${i}, element ${j}: invalid "notehead" '${elem.notehead}'.`,
+            };
+          }
+
+          if (Array.isArray(elem.pitches)) {
+            for (const p of elem.pitches) {
+              if (p && typeof p === 'object' && p.notehead !== undefined && !VALID_NOTEHEAD_TYPES.has(p.notehead as NoteheadType)) {
+                return {
+                  success: false,
+                  error: `Invalid note at staff ${i}, element ${j}: invalid pitch "notehead" '${p.notehead}'.`,
+                };
+              }
+            }
+          }
+
+          if (elem.stemDirection !== undefined && !VALID_STEM_DIRECTIONS.has(elem.stemDirection as StemDirection)) {
+            return {
+              success: false,
+              error: `Invalid note at staff ${i}, element ${j}: invalid "stemDirection" '${elem.stemDirection}'. Expected auto, up, down, or none.`,
+            };
+          }
+
           if (elem.slur !== undefined) {
             if (!elem.slur || typeof elem.slur !== 'object' || Array.isArray(elem.slur)) {
               return { success: false, error: `Invalid note at staff ${i}, element ${j}: "slur" must be an object.` };
@@ -409,6 +483,50 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
               error: `Invalid note at staff ${i}, element ${j}: invalid "ornament" '${elem.ornament}'. Expected trill, mordent, or turn.`,
             };
           }
+
+          if (elem.lyric !== undefined && typeof elem.lyric !== 'string') {
+            return {
+              success: false,
+              error: `Invalid note at staff ${i}, element ${j}: "lyric" must be a string.`,
+            };
+          }
+
+          if (elem.lyrics !== undefined) {
+            if (!elem.lyrics || typeof elem.lyrics !== 'object' || Array.isArray(elem.lyrics)) {
+              return {
+                success: false,
+                error: `Invalid note at staff ${i}, element ${j}: "lyrics" must be an object.`,
+              };
+            }
+            for (const [vKey, val] of Object.entries(elem.lyrics)) {
+              if (isNaN(Number(vKey)) || typeof val !== 'string') {
+                return {
+                  success: false,
+                  error: `Invalid note at staff ${i}, element ${j}: "lyrics" keys must be verse indices and values must be strings.`,
+                };
+              }
+            }
+          }
+          if (elem.tuplet !== undefined) {
+            if (!elem.tuplet || typeof elem.tuplet !== 'object' || Array.isArray(elem.tuplet)) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: "tuplet" must be an object.` };
+            }
+            if (typeof elem.tuplet.actual !== 'number' || elem.tuplet.actual <= 0) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: "tuplet.actual" must be a positive number.` };
+            }
+            if (typeof elem.tuplet.normal !== 'number' || elem.tuplet.normal <= 0) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: "tuplet.normal" must be a positive number.` };
+            }
+            if (elem.tuplet.bracket !== undefined && typeof elem.tuplet.bracket !== 'boolean') {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: "tuplet.bracket" must be a boolean.` };
+            }
+            if (elem.tuplet.displayMode !== undefined && !VALID_TUPLET_DISPLAY_MODES.has(elem.tuplet.displayMode as TupletDisplayMode)) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: invalid "tuplet.displayMode" '${elem.tuplet.displayMode}'. Expected number, ratio, or ratio-note.` };
+            }
+            if (elem.tuplet.placement !== undefined && !VALID_TUPLET_PLACEMENTS.has(elem.tuplet.placement as TupletPlacement)) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: invalid "tuplet.placement" '${elem.tuplet.placement}'. Expected auto, above, or below.` };
+            }
+          }
         }
 
         if (elem && typeof elem === 'object' && elem.type === 'rest') {
@@ -417,6 +535,26 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
               success: false,
               error: `Invalid rest at staff ${i}, element ${j}: "fermata" must be a boolean.`,
             };
+          }
+          if (elem.tuplet !== undefined) {
+            if (!elem.tuplet || typeof elem.tuplet !== 'object' || Array.isArray(elem.tuplet)) {
+              return { success: false, error: `Invalid rest at staff ${i}, element ${j}: "tuplet" must be an object.` };
+            }
+            if (typeof elem.tuplet.actual !== 'number' || elem.tuplet.actual <= 0) {
+              return { success: false, error: `Invalid rest at staff ${i}, element ${j}: "tuplet.actual" must be a positive number.` };
+            }
+            if (typeof elem.tuplet.normal !== 'number' || elem.tuplet.normal <= 0) {
+              return { success: false, error: `Invalid rest at staff ${i}, element ${j}: "tuplet.normal" must be a positive number.` };
+            }
+            if (elem.tuplet.bracket !== undefined && typeof elem.tuplet.bracket !== 'boolean') {
+              return { success: false, error: `Invalid rest at staff ${i}, element ${j}: "tuplet.bracket" must be a boolean.` };
+            }
+            if (elem.tuplet.displayMode !== undefined && !VALID_TUPLET_DISPLAY_MODES.has(elem.tuplet.displayMode as TupletDisplayMode)) {
+              return { success: false, error: `Invalid rest at staff ${i}, element ${j}: invalid "tuplet.displayMode" '${elem.tuplet.displayMode}'. Expected number, ratio, or ratio-note.` };
+            }
+            if (elem.tuplet.placement !== undefined && !VALID_TUPLET_PLACEMENTS.has(elem.tuplet.placement as TupletPlacement)) {
+              return { success: false, error: `Invalid rest at staff ${i}, element ${j}: invalid "tuplet.placement" '${elem.tuplet.placement}'. Expected auto, above, or below.` };
+            }
           }
         }
 

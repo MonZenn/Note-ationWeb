@@ -38,6 +38,9 @@ export interface LyricsDrawerProps {
   onSave: (syllables: string[]) => void;
   onSaveVerses?: (verses: string[][]) => void;
   onSaveLyricParts?: (parts: LyricPart[]) => void;
+  voiceTabs?: { voice: 'voice-1' | 'voice-2'; title: string }[];
+  activeVoice?: 'voice-1' | 'voice-2';
+  onSelectVoice?: (voice: 'voice-1' | 'voice-2') => void;
 }
 
 export const LyricsDrawer: React.FC<LyricsDrawerProps> = ({
@@ -51,6 +54,9 @@ export const LyricsDrawer: React.FC<LyricsDrawerProps> = ({
   onSave,
   onSaveVerses,
   onSaveLyricParts,
+  voiceTabs,
+  activeVoice = 'voice-1',
+  onSelectVoice,
 }) => {
   const computeInitialVerses = (): string[] => {
     if (initialVerses && initialVerses.length > 0) {
@@ -269,6 +275,31 @@ export const LyricsDrawer: React.FC<LyricsDrawerProps> = ({
           <X className="w-5 h-5" />
         </button>
       </div>
+
+      {/* Voice Layer Selector (TASK-39) */}
+      {voiceTabs && voiceTabs.length > 1 && (
+        <div className="px-4 pt-2.5 pb-1 border-b border-slate-200 bg-slate-100 flex items-center gap-1.5">
+          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-1">Voice Layer:</span>
+          {voiceTabs.map((vt) => {
+            const isVActive = vt.voice === activeVoice;
+            return (
+              <button
+                key={vt.voice}
+                type="button"
+                data-testid={`voice-tab-${vt.voice}`}
+                onClick={() => onSelectVoice?.(vt.voice)}
+                className={`px-3 py-1 text-xs font-bold rounded cursor-pointer transition-colors ${
+                  isVActive
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-200'
+                }`}
+              >
+                {vt.title}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Mode Toggle: Segmented control */}
       <div className="px-4 pt-3 pb-2 border-b border-slate-200 bg-slate-50">

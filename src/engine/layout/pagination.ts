@@ -1,4 +1,4 @@
-import { Score, MusicElement, KeySignatureElement } from '../../types/score';
+import { Score, MusicElement, KeySignatureElement, ClefType } from '../../types/score';
 import {
   getElementWidth,
   STAFF_START_X,
@@ -10,6 +10,7 @@ import {
   resolvePageSetup,
   getPageDimensions,
   DEFAULT_PAGE_SETUP,
+  computeScoreHeaderHeight,
 } from './geometry';
 import { PositionedElement } from './ribbon';
 
@@ -46,7 +47,7 @@ export interface MultiMeasureRest {
 export interface SystemStaff {
   staffId: string;
   name: string;
-  clef: 'treble' | 'bass' | 'alto' | 'tenor';
+  clef: ClefType;
   elements: MusicElement[];
   positionedElements?: PositionedElement[];
   multiMeasureRests?: MultiMeasureRest[];
@@ -400,11 +401,20 @@ export function wrapScoreIntoPages(
     const sortedBeats = Array.from(beatsSet).sort((a, b) => a - b);
     const columns: MeasureColumn[] = [];
 
+    const isOverlayAnnotation = (el: MusicElement): boolean =>
+      el.type === 'text' || el.type === 'tempo' || el.type === 'dynamic' || el.type === 'volta' || el.type === 'flow';
+
     for (const b of sortedBeats) {
       let maxStaffWidth = 0;
       for (let sIdx = 0; sIdx < score.staves.length; sIdx++) {
         const staffItems = staffData[sIdx].items.filter((it) => it.beat === b);
-        const staffWidth = staffItems.reduce((sum, it) => sum + it.naturalWidth, 0);
+        const nonOverlayWidth = staffItems
+          .filter((it) => !isOverlayAnnotation(it.element))
+          .reduce((sum, it) => sum + it.naturalWidth, 0);
+        const maxOverlayWidth = staffItems
+          .filter((it) => isOverlayAnnotation(it.element))
+          .reduce((max, it) => Math.max(max, it.naturalWidth), 0);
+        const staffWidth = Math.max(nonOverlayWidth, maxOverlayWidth);
         if (staffWidth > maxStaffWidth) {
           maxStaffWidth = staffWidth;
         }
@@ -698,6 +708,9 @@ export function wrapScoreIntoPages(
         const barStartX = runningColX;
         const scaledBarWidth = unit.barWidth * justifyRatio;
 
+        const isOverlayAnnotation = (el: MusicElement): boolean =>
+          el.type === 'text' || el.type === 'tempo' || el.type === 'dynamic' || el.type === 'volta' || el.type === 'flow';
+
         // Position items
         for (let itIdx = 0; itIdx < unitItems.length; itIdx++) {
           const it = unitItems[itIdx];
@@ -706,20 +719,26 @@ export function wrapScoreIntoPages(
 
           const sameBeatItems = unitItems.filter((other) => other.beat === it.beat);
           const idxInSame = sameBeatItems.indexOf(it);
-          const offsetWithin = sameBeatItems
-            .slice(0, idxInSame)
-            .reduce((sum, o) => sum + o.naturalWidth, 0);
+          const isOverlay = isOverlayAnnotation(it.element);
+          const offsetWithin = isOverlay
+            ? 0
+            : sameBeatItems
+                .slice(0, idxInSame)
+                .filter((o) => !isOverlayAnnotation(o.element))
+                .reduce((sum, o) => sum + o.naturalWidth, 0);
 
           const elemX = baseColX + offsetWithin;
 
           let elemWidth: number;
-          if (idxInSame < sameBeatItems.length - 1) {
+          if (isOverlay) {
+            elemWidth = it.naturalWidth;
+          } else if (sameBeatItems.slice(idxInSame + 1).some((o) => !isOverlayAnnotation(o.element))) {
             elemWidth = it.naturalWidth;
           } else {
             let nextX: number;
-            if (itIdx + 1 < unitItems.length) {
-              const nextBeat = unitItems[itIdx + 1].beat;
-              const nextBIdx = unit.columns.findIndex((c) => c.beat === nextBeat);
+            const nextDiffBeat = unitItems.slice(itIdx + 1).find((n) => n.beat !== it.beat);
+            if (nextDiffBeat) {
+              const nextBIdx = unit.columns.findIndex((c) => c.beat === nextDiffBeat.beat);
               nextX = nextBIdx >= 0 ? colStartX[nextBIdx] : barStartX;
             } else {
               nextX = barStartX;
@@ -743,20 +762,26 @@ export function wrapScoreIntoPages(
 
             const sameBeatItems = childUnitItems.filter((other) => other.beat === it.beat);
             const idxInSame = sameBeatItems.indexOf(it);
-            const offsetWithin = sameBeatItems
-              .slice(0, idxInSame)
-              .reduce((sum, o) => sum + o.naturalWidth, 0);
+            const isOverlay = isOverlayAnnotation(it.element);
+            const offsetWithin = isOverlay
+              ? 0
+              : sameBeatItems
+                  .slice(0, idxInSame)
+                  .filter((o) => !isOverlayAnnotation(o.element))
+                  .reduce((sum, o) => sum + o.naturalWidth, 0);
 
             const elemX = baseColX + offsetWithin;
 
             let elemWidth: number;
-            if (idxInSame < sameBeatItems.length - 1) {
+            if (isOverlay) {
+              elemWidth = it.naturalWidth;
+            } else if (sameBeatItems.slice(idxInSame + 1).some((o) => !isOverlayAnnotation(o.element))) {
               elemWidth = it.naturalWidth;
             } else {
               let nextX: number;
-              if (itIdx + 1 < childUnitItems.length) {
-                const nextBeat = childUnitItems[itIdx + 1].beat;
-                const nextBIdx = unit.columns.findIndex((c) => c.beat === nextBeat);
+              const nextDiffBeat = childUnitItems.slice(itIdx + 1).find((n) => n.beat !== it.beat);
+              if (nextDiffBeat) {
+                const nextBIdx = unit.columns.findIndex((c) => c.beat === nextDiffBeat.beat);
                 nextX = nextBIdx >= 0 ? colStartX[nextBIdx] : barStartX;
               } else {
                 nextX = barStartX;
@@ -837,7 +862,7 @@ export function wrapScoreIntoPages(
 
   const pageHeight = pageDims.heightPx;
   const marginVerticalPx = (pageSetup.margins.topMm + pageSetup.margins.bottomMm) * MM_TO_PX;
-  const headerHeight = 160;
+  const headerHeight = computeScoreHeaderHeight(score.info, pageSetup, score.info?.fonts);
   const footerHeight = 85;
   const safetyBuffer = 10;
   const page1AvailHeight = pageHeight - marginVerticalPx - headerHeight - footerHeight - safetyBuffer;

@@ -14,6 +14,7 @@ const CLEF_OPTIONS: { type: ClefType; name: string; glyph: string; desc: string 
   { type: 'bass', name: 'Bass Clef', glyph: '𝄢', desc: 'F Clef (4th line)' },
   { type: 'alto', name: 'Alto Clef', glyph: '𝄡', desc: 'C Clef (3rd line)' },
   { type: 'tenor', name: 'Tenor Clef', glyph: '𝄡', desc: 'C Clef (4th line)' },
+  { type: 'percussion', name: 'Percussion Clef', glyph: '||', desc: 'Neutral Clef (unpitched)' },
 ];
 
 export const ClefDialog: React.FC<ClefDialogProps> = ({

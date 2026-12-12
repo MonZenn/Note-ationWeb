@@ -1,6 +1,6 @@
-import React, { useState, useReducer, useRef } from 'react';
+import React, { useState, useReducer, useRef, useEffect } from 'react';
 import { scoreReducer, createInitialScoreState } from './state/scoreStore';
-import { HeaderBar } from './components/navigation/HeaderBar';
+import { HeaderBar, DeviceMode } from './components/navigation/HeaderBar';
 import { NotePalette } from './components/navigation/NotePalette';
 import { RibbonCanvas } from './components/notation/RibbonCanvas';
 import { PaginatedCanvas } from './components/notation/PaginatedCanvas';
@@ -17,14 +17,38 @@ import { FlowDialog } from './components/modals/FlowDialog';
 import { TextDialog } from './components/modals/TextDialog';
 import { ExpressionDialog } from './components/modals/ExpressionDialog';
 import { TempoDialog } from './components/modals/TempoDialog';
-import { TextCategory, TextElement, TempoElement, KeySignatureElement, BarType } from './types/score';
+import { TupletDialog } from './components/modals/TupletDialog';
+import { TextCategory, TextElement, TempoElement, KeySignatureElement, BarType, NoteElement } from './types/score';
 import { useKeyboardShortcuts, EntryState } from './hooks/useKeyboardShortcuts';
 import { ScorePlaybackScheduler } from './engine/audio/playback';
+import { playPitchAudition } from './engine/audio/synth';
+import { getStaffContextAt } from './utils/pitchUtils';
 import { getMeasureIndexAtCursor } from './engine/layout/measureUtils';
 import { getActiveKeyAndClefAtMeasure } from './engine/layout/geometry';
 import { downloadScoreFile, deserializeScore } from './engine/persistence/fileIo';
+import { RecognizedInkAction } from './engine/ink/musicInkRecognizer';
 
 const playbackScheduler = new ScorePlaybackScheduler();
+
+function detectInitialDeviceMode(): DeviceMode {
+  if (typeof window === 'undefined') return 'web';
+  try {
+    const saved = window.localStorage?.getItem('noteation-device-mode');
+    if (saved === 'mobile' || saved === 'web') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isTouchDevice =
+    (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) > 1) ||
+    /iPad|iPhone|iPod|Android/i.test(ua);
+  return isTouchDevice ? 'mobile' : 'web';
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 export default function App() {
   const [state, dispatch] = useReducer(scoreReducer, undefined, () => createInitialScoreState());
@@ -53,6 +77,227 @@ export default function App() {
   const [isFlowOpen, setIsFlowOpen] = useState<boolean>(false);
   const [isExpressionOpen, setIsExpressionOpen] = useState<boolean>(false);
   const [isPageSetupOpen, setIsPageSetupOpen] = useState<boolean>(false);
+  const [isTupletOpen, setIsTupletOpen] = useState<boolean>(false);
+  const [isLyricToolActive, setIsLyricToolActive] = useState<boolean>(false);
+  const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => detectInitialDeviceMode());
+  const [drawMode, setDrawMode] = useState<boolean>(() => detectInitialDeviceMode() === 'mobile');
+  const [stylusOnly, setStylusOnly] = useState<boolean>(false);
+  const [showDrawGuide, setShowDrawGuide] = useState<boolean>(false);
+  const [inkToast, setInkToast] = useState<{ label: string; isError?: boolean } | null>(null);
+  const inkToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const navStandalone = (navigator as unknown as { standalone?: boolean }).standalone === true;
+    const mediaStandalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
+    return navStandalone || mediaStandalone;
+  });
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setIsStandalonePwa(true);
+      setDeferredInstallPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const showInkFeedback = (label: string, isError = false) => {
+    setInkToast({ label, isError });
+    if (inkToastTimerRef.current) clearTimeout(inkToastTimerRef.current);
+    inkToastTimerRef.current = setTimeout(() => setInkToast(null), 3200);
+  };
+
+  const handleToggleDeviceMode = () => {
+    setDeviceMode((prev) => {
+      const next: DeviceMode = prev === 'web' ? 'mobile' : 'web';
+      try {
+        window.localStorage?.setItem('noteation-device-mode', next);
+      } catch {
+        // Ignore storage errors
+      }
+      if (next === 'mobile') {
+        setDrawMode(true);
+      }
+      return next;
+    });
+  };
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    await deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setIsStandalonePwa(true);
+    }
+    setDeferredInstallPrompt(null);
+  };
+
+  const handleInkRecognized = (staffIndex: number, action: RecognizedInkAction) => {
+    const staff = state.present.staves[staffIndex];
+    if (!staff) return;
+
+    dispatch({ type: 'SET_ACTIVE_STAFF', index: staffIndex });
+
+    switch (action.kind) {
+      case 'note': {
+        const ctx = getStaffContextAt(staff, action.insertIndex);
+        if (action.chordTargetIndex !== undefined) {
+          dispatch({ type: 'SET_CURSOR_INDEX', index: action.chordTargetIndex + 1 });
+          dispatch({
+            type: 'ADD_CHORD_PITCH',
+            pitch: {
+              diatonicOffset: action.diatonicOffset,
+              accidental: entryState.accidental,
+              ...(entryState.notehead ? { notehead: entryState.notehead } : {}),
+            },
+          });
+        } else {
+          dispatch({ type: 'SET_CURSOR_INDEX', index: action.insertIndex });
+          dispatch({
+            type: 'INSERT_ELEMENT',
+            element: {
+              id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              type: 'note',
+              duration: action.duration,
+              dots: 0,
+              pitches: [{ diatonicOffset: action.diatonicOffset, accidental: entryState.accidental }],
+              stemDirection: 'auto',
+              ...(entryState.notehead ? { notehead: entryState.notehead } : {}),
+            },
+          });
+        }
+        playPitchAudition(
+          action.diatonicOffset,
+          ctx.clef,
+          entryState.accidental,
+          ctx.keyAccidentalsCount,
+          ctx.instrument,
+          0.3,
+          1.0,
+          0,
+          entryState.notehead
+        );
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'rest': {
+        dispatch({ type: 'SET_CURSOR_INDEX', index: action.insertIndex });
+        dispatch({
+          type: 'INSERT_ELEMENT',
+          element: {
+            id: `rest-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            type: 'rest',
+            duration: action.duration,
+            dots: 0,
+          },
+        });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'barline': {
+        dispatch({ type: 'SET_CURSOR_INDEX', index: action.insertIndex });
+        dispatch({
+          type: 'INSERT_ELEMENT',
+          element: {
+            id: `bar-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            type: 'bar',
+            barType: 'single',
+          },
+        });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'accidental': {
+        if (action.targetNoteIndex !== undefined) {
+          dispatch({
+            type: 'SET_SELECTION_RANGE',
+            range: { startIndex: action.targetNoteIndex, endIndex: action.targetNoteIndex + 1 },
+          });
+          dispatch({ type: 'BATCH_SET_ACCIDENTAL', accidental: action.accidental });
+          dispatch({ type: 'CLEAR_SELECTION' });
+        } else {
+          setEntryState((prev) => ({ ...prev, accidental: action.accidental }));
+        }
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'articulation': {
+        dispatch({
+          type: 'SET_SELECTION_RANGE',
+          range: { startIndex: action.targetIndex, endIndex: action.targetIndex + 1 },
+        });
+        dispatch({ type: 'BATCH_TOGGLE_NOTE_EXPRESSION', expression: action.articulation });
+        dispatch({ type: 'CLEAR_SELECTION' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'dot': {
+        dispatch({
+          type: 'SET_SELECTION_RANGE',
+          range: { startIndex: action.targetIndex, endIndex: action.targetIndex + 1 },
+        });
+        dispatch({ type: 'BATCH_TOGGLE_DOT' });
+        dispatch({ type: 'CLEAR_SELECTION' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'slur': {
+        dispatch({
+          type: 'SET_SELECTION_RANGE',
+          range: { startIndex: action.startIndex, endIndex: action.endIndex + 1 },
+        });
+        dispatch({ type: 'TOGGLE_SLUR_RANGE' });
+        dispatch({ type: 'CLEAR_SELECTION' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'tie': {
+        dispatch({ type: 'SET_CURSOR_INDEX', index: action.targetIndex + 1 });
+        dispatch({ type: 'TOGGLE_NOTE_ATTRIBUTE', attribute: 'tieOut' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'beam': {
+        dispatch({
+          type: 'SET_SELECTION_RANGE',
+          range: { startIndex: action.startIndex, endIndex: action.endIndex + 1 },
+        });
+        const hasQuarter = staff.elements
+          .slice(action.startIndex, action.endIndex + 1)
+          .some((el) => el.type === 'note' && el.duration < 8);
+        if (hasQuarter) {
+          dispatch({ type: 'BATCH_SET_DURATION', duration: 8 });
+        }
+        dispatch({ type: 'BATCH_TOGGLE_BEAM' });
+        dispatch({ type: 'CLEAR_SELECTION' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'erase': {
+        dispatch({ type: 'SET_CURSOR_INDEX', index: action.targetIndex });
+        dispatch({ type: 'DELETE_FOLLOWING' });
+        showInkFeedback(action.label);
+        break;
+      }
+      case 'open-lyric': {
+        dispatch({
+          type: 'SET_ACTIVE_LYRIC_INPUT',
+          input: { staffIndex, noteId: action.noteId, verseIndex: 0 },
+        });
+        showInkFeedback('Inline Lyric (Type or Scribble)');
+        break;
+      }
+    }
+  };
   const [textModalState, setTextModalState] = useState<{
     isOpen: boolean;
     initialCategory?: TextCategory;
@@ -119,6 +364,7 @@ export default function App() {
     isFlowOpen ||
     isExpressionOpen ||
     isPageSetupOpen ||
+    isTupletOpen ||
     textModalState.isOpen ||
     tempoModalState.isOpen;
 
@@ -140,8 +386,114 @@ export default function App() {
         setTextModalState({ isOpen: true, initialCategory: category }),
       onOpenTempo: () => setTempoModalState({ isOpen: true }),
       onOpenPageSetup: () => setIsPageSetupOpen(true),
+      onOpenLyrics: () => setIsLyricsOpen(true),
     }
   );
+
+  const handleCommitLyric = (
+    text: string,
+    options: { trailingHyphen?: boolean; advance: 'next' | 'prev' | 'stay' | 'exit' | 'nextVerse' | 'prevVerse' }
+  ) => {
+    if (!state.activeLyricInput) return;
+    const { staffIndex, noteId, verseIndex } = state.activeLyricInput;
+    const staff = state.present.staves[staffIndex];
+    if (!staff) return;
+
+    // Dispatch SET_NOTE_LYRIC
+    dispatch({
+      type: 'SET_NOTE_LYRIC',
+      staffIndex,
+      noteId,
+      verseIndex,
+      text,
+      trailingHyphen: options.trailingHyphen,
+    });
+
+    if (options.advance === 'exit') {
+      dispatch({ type: 'SET_ACTIVE_LYRIC_INPUT', input: null });
+      return;
+    }
+
+    if (options.advance === 'stay') {
+      return;
+    }
+
+    if (options.advance === 'nextVerse') {
+      dispatch({
+        type: 'SET_ACTIVE_LYRIC_INPUT',
+        input: {
+          staffIndex,
+          noteId,
+          verseIndex: verseIndex + 1,
+        },
+      });
+      return;
+    }
+
+    if (options.advance === 'prevVerse') {
+      dispatch({
+        type: 'SET_ACTIVE_LYRIC_INPUT',
+        input: {
+          staffIndex,
+          noteId,
+          verseIndex: Math.max(0, verseIndex - 1),
+        },
+      });
+      return;
+    }
+
+    const noteElements = staff.elements.filter((e): e is NoteElement => e.type === 'note');
+    const currentIdx = noteElements.findIndex((n) => n.id === noteId);
+    if (currentIdx === -1) {
+      dispatch({ type: 'SET_ACTIVE_LYRIC_INPUT', input: null });
+      return;
+    }
+
+    if (options.advance === 'next') {
+      // Auto-skip tied continuation notes (Fender Notion behavior)
+      let nextIdx = currentIdx + 1;
+      while (nextIdx < noteElements.length && noteElements[nextIdx - 1]?.tieOut) {
+        nextIdx++;
+      }
+      if (nextIdx < noteElements.length) {
+        const nextNote = noteElements[nextIdx];
+        dispatch({
+          type: 'SET_ACTIVE_LYRIC_INPUT',
+          input: {
+            staffIndex,
+            noteId: nextNote.id,
+            verseIndex,
+          },
+        });
+        const elemIdx = staff.elements.findIndex((e) => e.id === nextNote.id);
+        if (elemIdx !== -1) {
+          dispatch({ type: 'SET_CURSOR_INDEX', index: elemIdx });
+        }
+      } else {
+        dispatch({ type: 'SET_ACTIVE_LYRIC_INPUT', input: null });
+      }
+    } else if (options.advance === 'prev') {
+      if (currentIdx - 1 >= 0) {
+        const prevNote = noteElements[currentIdx - 1];
+        dispatch({
+          type: 'SET_ACTIVE_LYRIC_INPUT',
+          input: {
+            staffIndex,
+            noteId: prevNote.id,
+            verseIndex,
+          },
+        });
+        const elemIdx = staff.elements.findIndex((e) => e.id === prevNote.id);
+        if (elemIdx !== -1) {
+          dispatch({ type: 'SET_CURSOR_INDEX', index: elemIdx });
+        }
+      }
+    }
+  };
+
+  const handleCancelLyric = () => {
+    dispatch({ type: 'SET_ACTIVE_LYRIC_INPUT', input: null });
+  };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -194,7 +546,122 @@ export default function App() {
         onCut={() => dispatch({ type: 'CUT_SELECTION' })}
         onPaste={() => dispatch({ type: 'PASTE_CLIPBOARD' })}
         canPaste={Boolean(state.clipboard && state.clipboard.length > 0)}
+        deviceMode={deviceMode}
+        onToggleDeviceMode={handleToggleDeviceMode}
+        drawMode={drawMode}
+        onToggleDrawMode={() => setDrawMode((v) => !v)}
+        canInstallPwa={Boolean(deferredInstallPrompt)}
+        isStandalonePwa={isStandalonePwa}
+        onInstallPwa={handleInstallPwa}
       />
+
+      {/* iPad / Stylus Freehand Draw Mode Bar */}
+      {viewMode === 'ribbon' && (drawMode || deviceMode === 'mobile') && (
+        <div
+          className="bg-indigo-50/95 border-b border-indigo-200 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs no-print print:hidden relative"
+          data-testid="draw-mode-bar"
+        >
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setDrawMode((v) => !v)}
+              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                drawMode
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-white text-indigo-700 border border-indigo-300 hover:bg-indigo-100'
+              }`}
+              data-testid="toggle-draw-mode"
+            >
+              {drawMode ? '✏️ Draw Mode: ON' : '✏️ Draw Mode: OFF'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStylusOnly((v) => !v)}
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors border ${
+                stylusOnly
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+              }`}
+              title="When OFF: works with Apple Pencil, any third-party stylus, finger touch, and mouse. When ON: ignores finger touch so you can pan with 1 finger."
+              data-testid="toggle-stylus-only"
+            >
+              {stylusOnly ? 'Stylus-Only (Palm Reject ON)' : 'All Pens & Touch'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowDrawGuide((v) => !v)}
+              className="px-2.5 py-1 rounded-md font-medium bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer transition-colors"
+              data-testid="draw-stroke-guide-btn"
+            >
+              Stroke Guide ▾
+            </button>
+
+            <span className="text-[11px] text-indigo-800/80 hidden md:inline">
+              Draw notes, bars, beams, slurs, ♯/♭/♮, staccato, or scribble to erase · Tap below a note for lyrics
+            </span>
+          </div>
+
+          {inkToast && (
+            <div
+              className={`flex items-center gap-2 px-2.5 py-1 rounded-md font-semibold shadow-2xs ${
+                inkToast.isError
+                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                  : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+              }`}
+              data-testid="ink-recognition-toast"
+            >
+              <span>{inkToast.isError ? '⚠' : '✓'} {inkToast.label}</span>
+              {!inkToast.isError && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    dispatch({ type: 'UNDO' });
+                    setInkToast(null);
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-white/90 hover:bg-white text-slate-800 border border-slate-300 text-[10px] font-bold cursor-pointer"
+                  data-testid="ink-toast-undo"
+                >
+                  Undo
+                </button>
+              )}
+            </div>
+          )}
+
+          {showDrawGuide && (
+            <div
+              className="absolute left-4 top-full mt-1.5 z-40 bg-white border border-slate-200 rounded-xl shadow-2xl p-3 w-[340px] max-w-[92vw] text-xs text-slate-700"
+              data-testid="draw-stroke-guide-popover"
+            >
+              <div className="flex items-center justify-between mb-2">
+                <span className="font-bold text-slate-900">Freehand Drawing Stroke Guide</span>
+                <button
+                  type="button"
+                  onClick={() => setShowDrawGuide(false)}
+                  className="text-slate-400 hover:text-slate-700 font-bold cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Whole Note:</strong> Draw oval ○</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Half Note:</strong> Oval + stem</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Quarter:</strong> Filled dot + stem</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>8th / 16th:</strong> Add 1 or 2 flags</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Chord:</strong> Draw over same beat</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Beam:</strong> Line across stem tips</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Barline:</strong> Vertical line |</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Slur / Tie:</strong> Arc over 2+ notes</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Staccato / Dot:</strong> Tap above / right</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Tenuto / Accent:</strong> — or &gt; above</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>♯ / ♭ / ♮:</strong> Draw left of note</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Erase / Lyric:</strong> Scribble / tap below</div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {viewMode === 'ribbon' && (
         <NotePalette
@@ -217,6 +684,7 @@ export default function App() {
           onOpenKey={() => setIsKeyOpen(true)}
           onOpenTime={() => setIsTimeOpen(true)}
           onOpenText={() => setTextModalState({ isOpen: true })}
+          onOpenLyrics={() => setIsLyricsOpen(true)}
           onOpenTempo={() => setTempoModalState({ isOpen: true })}
           onOpenRepeat={() => setIsRepeatOpen(true)}
           onInsertRepeatBar={(barType) =>
@@ -241,6 +709,9 @@ export default function App() {
             })
           }
           onOpenExpression={() => setIsExpressionOpen(true)}
+          onOpenTuplet={() => setIsTupletOpen(true)}
+          isLyricToolActive={isLyricToolActive}
+          onToggleLyricTool={() => setIsLyricToolActive((v) => !v)}
         />
       )}
 
@@ -250,6 +721,7 @@ export default function App() {
           activeStaffIndex={state.activeStaffIndex}
           cursorIndex={state.cursorIndex}
           pitchOffset={entryState.pitchOffset}
+          activeNotehead={entryState.notehead}
           selectedRange={state.selectedRange}
           isPlaying={isPlaying}
           playbackCursor={playbackCursor}
@@ -278,6 +750,16 @@ export default function App() {
             dispatch({ type: 'CLEAR_SELECTION' });
             dispatch({ type: 'SET_CURSOR_INDEX', index: elemIdx });
             setEntryState((prev) => ({ ...prev, pitchOffset: pOffset }));
+            if (isLyricToolActive && clickedElement && clickedElement.type === 'note') {
+              dispatch({
+                type: 'SET_ACTIVE_LYRIC_INPUT',
+                input: {
+                  staffIndex: state.activeStaffIndex,
+                  noteId: clickedElement.id,
+                  verseIndex: 0,
+                },
+              });
+            }
           }}
           onTextClick={(element, staffIdx) => {
             dispatch({ type: 'SET_ACTIVE_STAFF', index: staffIdx });
@@ -305,6 +787,21 @@ export default function App() {
           onUpdateStaff={(idx, updates) =>
             dispatch({ type: 'UPDATE_STAFF', staffIndex: idx, updates })
           }
+          activeLyricInput={state.activeLyricInput}
+          onCommitLyric={handleCommitLyric}
+          onCancelLyric={handleCancelLyric}
+          onLyricDoubleClick={(staffIndex, noteId, verseIndex) => {
+            dispatch({ type: 'SET_ACTIVE_STAFF', index: staffIndex });
+            dispatch({
+              type: 'SET_ACTIVE_LYRIC_INPUT',
+              input: { staffIndex, noteId, verseIndex },
+            });
+          }}
+          staffScale={deviceMode === 'mobile' ? 1.3 : 1.0}
+          drawMode={drawMode}
+          stylusOnly={stylusOnly}
+          onInkRecognized={handleInkRecognized}
+          onInkUnrecognized={() => showInkFeedback('Stroke not recognized — try Stroke Guide', true)}
         />
       ) : (
         <PaginatedCanvas score={state.present} playbackCursor={playbackCursor} />
@@ -334,54 +831,91 @@ export default function App() {
         onClose={() => setIsShortcutsOpen(false)}
       />
 
-      <LyricsDrawer
-        isOpen={isLyricsOpen}
-        onClose={() => setIsLyricsOpen(false)}
-        initialLyrics={state.present.staves[state.activeStaffIndex]?.lyrics || []}
-        initialVerses={
-          state.present.staves[state.activeStaffIndex]?.verses ||
-          (state.present.staves[state.activeStaffIndex]?.lyrics
-            ? [state.present.staves[state.activeStaffIndex].lyrics]
-            : [[]])
-        }
-        initialLyricParts={state.present.staves[state.activeStaffIndex]?.lyricParts}
-        totalRhythmSlots={
-          state.present.staves[state.activeStaffIndex]?.elements.filter(
-            (e) => e.type === 'note'
-          ).length || 0
-        }
-        onSave={(syllables) => {
-          if (appliedLyricsBatchRef.current) return;
-          dispatch({
-            type: 'SET_STAFF_LYRICS',
-            staffIndex: state.activeStaffIndex,
-            lyrics: syllables,
-          });
-        }}
-        onSaveVerses={(verses) => {
-          if (appliedLyricsBatchRef.current) return;
-          appliedLyricsBatchRef.current = true;
-          dispatch({
-            type: 'SET_STAFF_VERSES',
-            staffIndex: state.activeStaffIndex,
-            verses,
-          });
-          queueMicrotask(() => {
-            appliedLyricsBatchRef.current = false;
-          });
-        }}
-        onSaveLyricParts={(parts) => {
-          appliedLyricsBatchRef.current = true;
-          dispatch({
-            type: 'SET_STAFF_LYRIC_PARTS',
-            staffIndex: state.activeStaffIndex,
-            parts,
-          });
-          queueMicrotask(() => {
-            appliedLyricsBatchRef.current = false;
-          });
-        }}
-      />
+      {(() => {
+        const currentStaff = state.present.staves[state.activeStaffIndex];
+        const isCurrentSubstaff = Boolean(currentStaff?.substaffOf);
+        const parentStaff = isCurrentSubstaff
+          ? state.present.staves.find((s) => s.id === currentStaff?.substaffOf)
+          : currentStaff;
+        const substaff = parentStaff
+          ? state.present.staves.find((s) => s.substaffOf === parentStaff.id)
+          : undefined;
+
+        const effectiveDrawerStaff = isCurrentSubstaff && currentStaff ? currentStaff : parentStaff || currentStaff;
+        const targetStaffIndex = state.present.staves.findIndex((s) => s.id === effectiveDrawerStaff?.id);
+        const effectiveIndex = targetStaffIndex !== -1 ? targetStaffIndex : state.activeStaffIndex;
+
+        const voiceTabs = substaff && parentStaff
+          ? [
+              { voice: 'voice-1' as const, title: `${parentStaff.name} (Voice 1)` },
+              { voice: 'voice-2' as const, title: `${substaff.name}` },
+            ]
+          : undefined;
+
+        const activeVoice = isCurrentSubstaff ? ('voice-2' as const) : ('voice-1' as const);
+
+        return (
+          <LyricsDrawer
+            isOpen={isLyricsOpen}
+            onClose={() => setIsLyricsOpen(false)}
+            voiceTabs={voiceTabs}
+            activeVoice={activeVoice}
+            onSelectVoice={(v) => {
+              if (v === 'voice-1' && parentStaff) {
+                const pIdx = state.present.staves.findIndex((s) => s.id === parentStaff.id);
+                if (pIdx !== -1) dispatch({ type: 'SET_ACTIVE_STAFF', index: pIdx });
+              } else if (v === 'voice-2' && substaff) {
+                const sIdx = state.present.staves.findIndex((s) => s.id === substaff.id);
+                if (sIdx !== -1) dispatch({ type: 'SET_ACTIVE_STAFF', index: sIdx });
+              }
+            }}
+            initialLyrics={effectiveDrawerStaff?.lyrics || []}
+            initialVerses={
+              effectiveDrawerStaff?.verses ||
+              (effectiveDrawerStaff?.lyrics
+                ? [effectiveDrawerStaff.lyrics]
+                : [[]])
+            }
+            initialLyricParts={effectiveDrawerStaff?.lyricParts}
+            totalRhythmSlots={
+              effectiveDrawerStaff?.elements.filter(
+                (e) => e.type === 'note'
+              ).length || 0
+            }
+            onSave={(syllables) => {
+              if (appliedLyricsBatchRef.current) return;
+              dispatch({
+                type: 'SET_STAFF_LYRICS',
+                staffIndex: effectiveIndex,
+                lyrics: syllables,
+              });
+            }}
+            onSaveVerses={(verses) => {
+              if (appliedLyricsBatchRef.current) return;
+              appliedLyricsBatchRef.current = true;
+              dispatch({
+                type: 'SET_STAFF_VERSES',
+                staffIndex: effectiveIndex,
+                verses,
+              });
+              queueMicrotask(() => {
+                appliedLyricsBatchRef.current = false;
+              });
+            }}
+            onSaveLyricParts={(parts) => {
+              appliedLyricsBatchRef.current = true;
+              dispatch({
+                type: 'SET_STAFF_LYRIC_PARTS',
+                staffIndex: effectiveIndex,
+                parts,
+              });
+              queueMicrotask(() => {
+                appliedLyricsBatchRef.current = false;
+              });
+            }}
+          />
+        );
+      })()}
 
       <StaffManagerModal
         isOpen={isStaffManagerOpen}
@@ -471,6 +1005,36 @@ export default function App() {
             },
           })
         }
+      />
+
+      <TupletDialog
+        isOpen={isTupletOpen}
+        onClose={() => setIsTupletOpen(false)}
+        onApplyTuplet={(actual, normal, bracket, displayMode, placement) => {
+          if (state.selectedRange) {
+            dispatch({
+              type: 'BATCH_TOGGLE_TUPLET',
+              actual,
+              normal,
+              bracket,
+              displayMode,
+              placement,
+            });
+          } else {
+            setEntryState((prev) => ({
+              ...prev,
+              activeTuplet: {
+                actual,
+                normal,
+                remaining: actual,
+                groupId: `tup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                bracket,
+                displayMode,
+                placement,
+              },
+            }));
+          }
+        }}
       />
 
       <RepeatDialog

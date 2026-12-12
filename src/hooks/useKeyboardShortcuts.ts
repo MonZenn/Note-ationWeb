@@ -1,8 +1,18 @@
 import React, { useEffect } from 'react';
 import { ScoreAction, ScoreState } from '../state/scoreStore';
-import { DurationValue, AccidentalType, TextCategory } from '../types/score';
+import { DurationValue, AccidentalType, TextCategory, NoteElement, NoteheadType, TupletDisplayMode, TupletPlacement } from '../types/score';
 import { playPitchAudition } from '../engine/audio/synth';
 import { getStaffContextAt, getOttavaShiftAt } from '../utils/pitchUtils';
+
+export interface ActiveTupletEntry {
+  actual: number;
+  normal: number;
+  remaining: number;
+  groupId: string;
+  bracket?: boolean;
+  displayMode?: TupletDisplayMode;
+  placement?: TupletPlacement;
+}
 
 export interface EntryState {
   duration: DurationValue;
@@ -13,6 +23,8 @@ export interface EntryState {
   slurOut?: boolean;
   glissandoOut?: boolean;
   staccato?: boolean;
+  notehead?: NoteheadType;
+  activeTuplet?: ActiveTupletEntry | null;
 }
 
 export interface ShortcutCallbacks {
@@ -26,6 +38,7 @@ export interface ShortcutCallbacks {
   onOpenExpression?: () => void;
   onOpenTempo?: () => void;
   onOpenPageSetup?: () => void;
+  onOpenLyrics?: () => void;
 }
 
 export type KeyboardShortcutsOptions = ShortcutCallbacks;
@@ -33,7 +46,7 @@ export type KeyboardShortcutsOptions = ShortcutCallbacks;
 export type KeyActionOutput =
   | ScoreAction
   | { entryUpdate: Partial<EntryState> }
-  | { modal: 'clef' | 'key' | 'time' | 'repeat' | 'flow' | 'text' | 'expression' | 'tempo' }
+  | { modal: 'clef' | 'key' | 'time' | 'repeat' | 'flow' | 'text' | 'expression' | 'tempo' | 'lyrics' }
   | null;
 
 export function mapKeyToScoreAction(
@@ -109,9 +122,11 @@ export function mapKeyToScoreAction(
     if ((key === 'T' || (shiftKey && (key === 't' || key === 'T'))) && !altKey) return { modal: 'time' };
     // Text dialog: lowercase 't'
     if (key === 't' && !shiftKey && !altKey) return { modal: 'text' };
+    if (key === 'l' || key === 'L') return { modal: 'lyrics' };
     if (key === 'r' || key === 'R') return { modal: 'repeat' };
     if (key === 'f' || key === 'F') return { modal: 'flow' };
-    if (key === 'x' || key === 'X') return { modal: 'expression' };
+    if (shiftKey && (key === 'x' || key === 'X')) return { type: 'CYCLE_NOTEHEAD' };
+    if (!shiftKey && (key === 'x' || key === 'X')) return { modal: 'expression' };
     if (shiftKey && (key === 'e' || key === 'E')) return { modal: 'expression' };
 
     // Navigation Shortcuts
@@ -141,6 +156,16 @@ export function mapKeyToScoreAction(
 
     // Space: Insert rest
     if (key === ' ') {
+      const tupletCfg = entry.activeTuplet
+        ? {
+            actual: entry.activeTuplet.actual,
+            normal: entry.activeTuplet.normal,
+            groupId: entry.activeTuplet.groupId,
+            ...(entry.activeTuplet.bracket !== undefined ? { bracket: entry.activeTuplet.bracket } : {}),
+            ...(entry.activeTuplet.displayMode !== undefined ? { displayMode: entry.activeTuplet.displayMode } : {}),
+            ...(entry.activeTuplet.placement !== undefined ? { placement: entry.activeTuplet.placement } : {}),
+          }
+        : undefined;
       return {
         type: 'INSERT_ELEMENT',
         element: {
@@ -148,6 +173,7 @@ export function mapKeyToScoreAction(
           type: 'rest',
           duration: entry.duration,
           dots: entry.dots,
+          ...(tupletCfg ? { tuplet: tupletCfg } : {}),
         },
       };
     }
@@ -162,9 +188,23 @@ export function mapKeyToScoreAction(
     if (isCtrl) {
       return {
         type: 'ADD_CHORD_PITCH',
-        pitch: { diatonicOffset: entry.pitchOffset, accidental: entry.accidental },
+        pitch: {
+          diatonicOffset: entry.pitchOffset,
+          accidental: entry.accidental,
+          ...(entry.notehead ? { notehead: entry.notehead } : {}),
+        },
       };
     }
+    const tupletCfg = entry.activeTuplet
+      ? {
+          actual: entry.activeTuplet.actual,
+          normal: entry.activeTuplet.normal,
+          groupId: entry.activeTuplet.groupId,
+          ...(entry.activeTuplet.bracket !== undefined ? { bracket: entry.activeTuplet.bracket } : {}),
+          ...(entry.activeTuplet.displayMode !== undefined ? { displayMode: entry.activeTuplet.displayMode } : {}),
+          ...(entry.activeTuplet.placement !== undefined ? { placement: entry.activeTuplet.placement } : {}),
+        }
+      : undefined;
     return {
       type: 'INSERT_ELEMENT',
       element: {
@@ -174,10 +214,12 @@ export function mapKeyToScoreAction(
         dots: entry.dots,
         pitches: [{ diatonicOffset: entry.pitchOffset, accidental: entry.accidental }],
         stemDirection: 'auto',
+        notehead: entry.notehead,
         tieOut: entry.tieOut,
         slurOut: entry.slurOut,
         glissandoOut: entry.glissandoOut,
         staccato: entry.staccato ? true : undefined,
+        ...(tupletCfg ? { tuplet: tupletCfg } : {}),
       },
     };
   }
@@ -255,6 +297,9 @@ export function handleKeyDown(
   const openPageSetupFn =
     dialogCallbacks?.onOpenPageSetup ||
     (typeof onPlayToggle === 'object' ? onPlayToggle?.onOpenPageSetup : undefined);
+  const openLyricsFn =
+    dialogCallbacks?.onOpenLyrics ||
+    (typeof onPlayToggle === 'object' ? onPlayToggle?.onOpenLyrics : undefined);
 
   const isCtrl = e.ctrlKey || e.metaKey;
 
@@ -284,6 +329,38 @@ export function handleKeyDown(
     e.preventDefault();
     dispatch({ type: 'BATCH_TOGGLE_TUPLET', actual: 3, normal: 2 });
     return;
+  }
+
+  // Quick Tuplet Shortcuts: Shift + 5 (5:4), Shift + 6 (6:4), Shift + 7 (7:4)
+  if (e.shiftKey && !isCtrl && !e.altKey) {
+    const quickTuplet =
+      e.key === '5' || e.key === '%'
+        ? { actual: 5, normal: 4 }
+        : e.key === '6' || e.key === '^'
+        ? { actual: 6, normal: 4 }
+        : e.key === '7' || e.key === '&'
+        ? { actual: 7, normal: 4 }
+        : null;
+    if (quickTuplet) {
+      e.preventDefault();
+      if (state.selectedRange) {
+        dispatch({ type: 'BATCH_TOGGLE_TUPLET', actual: quickTuplet.actual, normal: quickTuplet.normal });
+      } else {
+        setEntryState((prev) => ({
+          ...prev,
+          activeTuplet:
+            prev.activeTuplet && prev.activeTuplet.actual === quickTuplet.actual
+              ? null
+              : {
+                  actual: quickTuplet.actual,
+                  normal: quickTuplet.normal,
+                  remaining: quickTuplet.actual,
+                  groupId: `tup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                },
+        }));
+      }
+      return;
+    }
   }
 
   // Time Signature Shortcut: Shift + T (and capital T)
@@ -544,6 +621,13 @@ export function handleKeyDown(
         dispatch({ type: 'BATCH_TOGGLE_BEAM' });
         return;
       }
+
+      // Notehead: Shift + X
+      if (e.shiftKey && (e.key === 'x' || e.key === 'X')) {
+        e.preventDefault();
+        dispatch({ type: 'BATCH_CYCLE_NOTEHEAD' });
+        return;
+      }
     }
   }
 
@@ -590,6 +674,39 @@ export function handleKeyDown(
       if (mapped.modal === 'flow') openFlowFn?.();
       if (mapped.modal === 'text') openTextFn?.(undefined);
       if (mapped.modal === 'expression') openExpressionFn?.();
+      if (mapped.modal === 'lyrics') {
+        const staff = state.present.staves[state.activeStaffIndex];
+        if (staff) {
+          // If a note is selected or at cursor, trigger inline lyric input
+          let targetNote: NoteElement | undefined;
+          if (state.selectedRange) {
+            const selIdx = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
+            const elem = staff.elements[selIdx];
+            if (elem && elem.type === 'note') targetNote = elem;
+          }
+          if (!targetNote && state.cursorIndex < staff.elements.length) {
+            const elem = staff.elements[state.cursorIndex];
+            if (elem && elem.type === 'note') targetNote = elem;
+          }
+          if (!targetNote && state.cursorIndex > 0) {
+            const elem = staff.elements[state.cursorIndex - 1];
+            if (elem && elem.type === 'note') targetNote = elem;
+          }
+
+          if (targetNote) {
+            dispatch({
+              type: 'SET_ACTIVE_LYRIC_INPUT',
+              input: {
+                staffIndex: state.activeStaffIndex,
+                noteId: targetNote.id,
+                verseIndex: 0,
+              },
+            });
+            return;
+          }
+        }
+        openLyricsFn?.();
+      }
     } else {
       if (mapped.type === 'TOGGLE_NOTE_ATTRIBUTE') {
         if (mapped.attribute === 'slurOut') {
@@ -612,7 +729,7 @@ export function handleKeyDown(
         const ottavaShift = getOttavaShiftAt(staff, state.cursorIndex);
         const pitch = mapped.element.pitches[0];
         if (pitch) {
-          if (ottavaShift !== 0) {
+          if (ottavaShift !== 0 || mapped.element.notehead) {
             playPitchAudition(
               pitch.diatonicOffset,
               context.clef,
@@ -621,7 +738,8 @@ export function handleKeyDown(
               context.instrument,
               0.3,
               1.0,
-              ottavaShift
+              ottavaShift,
+              mapped.element.notehead
             );
           } else {
             playPitchAudition(
@@ -634,15 +752,29 @@ export function handleKeyDown(
             );
           }
         }
-        // Both Dot and Staccato reset to none after entering note
-        setEntryState((prev) => ({ ...prev, dots: 0, staccato: false }));
+        // Both Dot and Staccato reset to none after entering note; decrement active live tuplet
+        setEntryState((prev) => {
+          const nextTuplet = prev.activeTuplet
+            ? prev.activeTuplet.remaining > 1
+              ? { ...prev.activeTuplet, remaining: prev.activeTuplet.remaining - 1 }
+              : null
+            : prev.activeTuplet;
+          return { ...prev, dots: 0, staccato: false, activeTuplet: nextTuplet };
+        });
       } else if (mapped.type === 'INSERT_ELEMENT' && mapped.element.type === 'rest') {
-        setEntryState((prev) => ({ ...prev, dots: 0, staccato: false }));
+        setEntryState((prev) => {
+          const nextTuplet = prev.activeTuplet
+            ? prev.activeTuplet.remaining > 1
+              ? { ...prev.activeTuplet, remaining: prev.activeTuplet.remaining - 1 }
+              : null
+            : prev.activeTuplet;
+          return { ...prev, dots: 0, staccato: false, activeTuplet: nextTuplet };
+        });
       } else if (mapped.type === 'ADD_CHORD_PITCH') {
         const staff = state.present.staves[state.activeStaffIndex];
         const context = getStaffContextAt(staff, state.cursorIndex);
         const ottavaShift = getOttavaShiftAt(staff, state.cursorIndex);
-        if (ottavaShift !== 0) {
+        if (ottavaShift !== 0 || entryState.notehead) {
           playPitchAudition(
             mapped.pitch.diatonicOffset,
             context.clef,
@@ -651,7 +783,8 @@ export function handleKeyDown(
             context.instrument,
             0.3,
             1.0,
-            ottavaShift
+            ottavaShift,
+            entryState.notehead
           );
         } else {
           playPitchAudition(

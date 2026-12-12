@@ -288,6 +288,10 @@ export function computeSynchronizedScoreLayout(
     const sortedBeats = Array.from(beatsSet).sort((a, b) => a - b);
 
     if (sortedBeats.length > 0) {
+      // Helper: zero-beat floating annotations anchor above/below the beat without shifting notes off their beat
+      const isOverlayAnnotation = (el: MusicElement): boolean =>
+        el.type === 'text' || el.type === 'tempo' || el.type === 'dynamic' || el.type === 'volta' || el.type === 'flow';
+
       // Calculate column widths for each beat
       const colWidths: number[] = [];
       const colStartX: number[] = [];
@@ -301,7 +305,13 @@ export function computeSynchronizedScoreLayout(
         let maxStaffColWidth = 0;
         for (let sIdx = 0; sIdx < score.staves.length; sIdx++) {
           const staffItems = staffMeasureData[sIdx].items.filter((it) => it.beat === beat);
-          const staffWidth = staffItems.reduce((sum, it) => sum + it.naturalWidth, 0);
+          const nonOverlayWidth = staffItems
+            .filter((it) => !isOverlayAnnotation(it.element))
+            .reduce((sum, it) => sum + it.naturalWidth, 0);
+          const maxOverlayWidth = staffItems
+            .filter((it) => isOverlayAnnotation(it.element))
+            .reduce((max, it) => Math.max(max, it.naturalWidth), 0);
+          const staffWidth = Math.max(nonOverlayWidth, maxOverlayWidth);
           if (staffWidth > maxStaffColWidth) {
             maxStaffColWidth = staffWidth;
           }
@@ -323,25 +333,35 @@ export function computeSynchronizedScoreLayout(
           const bIdx = sortedBeats.indexOf(it.beat);
           const baseColX = colStartX[bIdx];
 
-          // Account for multiple items at the same beat on this staff (e.g. dynamic followed by note)
+          // Overlay annotations sit at baseColX; only non-overlay elements advance horizontal offset within a beat
           const sameBeatItems = items.filter((other) => other.beat === it.beat);
           const indexInSameBeat = sameBeatItems.indexOf(it);
-          const offsetWithinCol = sameBeatItems
-            .slice(0, indexInSameBeat)
-            .reduce((sum, other) => sum + other.naturalWidth, 0);
+          const isOverlay = isOverlayAnnotation(it.element);
+          const offsetWithinCol = isOverlay
+            ? 0
+            : sameBeatItems
+                .slice(0, indexInSameBeat)
+                .filter((other) => !isOverlayAnnotation(other.element))
+                .reduce((sum, other) => sum + other.naturalWidth, 0);
 
           const elemX = baseColX + offsetWithinCol;
 
           let elemWidth: number;
-          if (indexInSameBeat < sameBeatItems.length - 1) {
-            // Not the last item in this beat column: use natural width
+          if (isOverlay) {
+            elemWidth = it.naturalWidth;
+          } else if (
+            sameBeatItems
+              .slice(indexInSameBeat + 1)
+              .some((other) => !isOverlayAnnotation(other.element))
+          ) {
+            // Another non-overlay item follows in this beat column: use natural width
             elemWidth = it.naturalWidth;
           } else {
-            // Last item in this beat column: span until next element on this staff or barline
+            // Last non-overlay item in this beat column: span until next beat on this staff or barline
             let nextX: number;
-            if (itIdx + 1 < items.length) {
-              const nextBeat = items[itIdx + 1].beat;
-              const nextBIdx = sortedBeats.indexOf(nextBeat);
+            const nextDiffBeat = items.slice(itIdx + 1).find((n) => n.beat !== it.beat);
+            if (nextDiffBeat) {
+              const nextBIdx = sortedBeats.indexOf(nextDiffBeat.beat);
               nextX = colStartX[nextBIdx];
             } else {
               nextX = barStartX;

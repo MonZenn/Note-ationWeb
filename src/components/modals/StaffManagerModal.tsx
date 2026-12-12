@@ -15,6 +15,12 @@ export const INSTRUMENT_OPTIONS: { value: InstrumentType; label: string }[] = [
   { value: 'bagpipe', label: 'Bagpipe' },
   { value: 'harp', label: 'Harp' },
   { value: 'pipe-organ', label: 'Pipe Organ' },
+  { value: 'drum-kit', label: 'Drum Kit' },
+  { value: 'percussion', label: 'Percussion' },
+  { value: 'timpani', label: 'Timpani' },
+  { value: 'xylophone', label: 'Xylophone / Marimba' },
+  { value: 'vibraphone', label: 'Vibraphone' },
+  { value: 'glockenspiel', label: 'Glockenspiel' },
 ];
 
 export interface StaffManagerModalProps {
@@ -173,11 +179,27 @@ export const StaffManagerModal: React.FC<StaffManagerModalProps> = ({
                             <option value="bass">𝄢 Bass</option>
                             <option value="alto">𝄡 Alto</option>
                             <option value="tenor">𝄡 Tenor</option>
+                            <option value="percussion">|| Percussion</option>
                           </select>
                           {staff.substaffOf && (
-                            <span className="text-[11px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-md font-semibold border border-indigo-200">
-                              Voice 2 Substaff
-                            </span>
+                            <>
+                              <span className="text-[11px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-md font-semibold border border-indigo-200">
+                                Voice 2 Substaff
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateStaff(idx, {
+                                    lyricPlacement: (staff.lyricPlacement ?? 'above') === 'above' ? 'below' : 'above',
+                                  })
+                                }
+                                className="text-[11px] px-2 py-0.5 rounded-md border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-700 font-medium cursor-pointer transition-colors"
+                                title="Toggle Substaff Lyric Position (Above vs Below Staff)"
+                                data-testid={`substaff-lyric-placement-${idx}`}
+                              >
+                                Lyrics: {(staff.lyricPlacement ?? 'above') === 'above' ? 'Above ↑' : 'Below ↓'}
+                              </button>
+                            </>
                           )}
                           {isActive && (
                             <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-blue-600 text-white shadow-xs">
@@ -390,6 +412,7 @@ export const StaffManagerModal: React.FC<StaffManagerModalProps> = ({
                   <option value="bass">𝄢 Bass Clef</option>
                   <option value="alto">𝄡 Alto Clef</option>
                   <option value="tenor">𝄡 Tenor Clef</option>
+                  <option value="percussion">|| Percussion Clef</option>
                 </select>
               </div>
 

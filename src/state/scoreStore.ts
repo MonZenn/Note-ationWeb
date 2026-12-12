@@ -27,6 +27,10 @@ import {
   OttavaType,
   ClefType,
   LyricPart,
+  ActiveLyricInput,
+  NoteheadType,
+  TupletDisplayMode,
+  TupletPlacement,
 } from '../types/score';
 import { compileLyricPartsToVerses } from '../utils/lyricUtils';
 
@@ -45,6 +49,7 @@ export interface ScoreState {
   selectedRange?: SelectionRange | null;
   selectionAnchorIndex?: number | null;
   clipboard?: MusicElement[] | null;
+  activeLyricInput?: ActiveLyricInput | null;
 }
 
 export type ScoreAction =
@@ -64,7 +69,11 @@ export type ScoreAction =
   | { type: 'SET_PITCH_OFFSET'; offset: number }
   | { type: 'TOGGLE_NOTE_ATTRIBUTE'; attribute: 'tieOut' | 'slurOut' | 'glissandoOut' | 'staccato' | 'tenuto' | 'accent' | 'marcato' | 'staccatissimo' | 'fermata' }
   | { type: 'TOGGLE_NOTE_EXPRESSION'; expression: NoteArticulation | NoteOrnament }
-  | { type: 'TOGGLE_STEM_DIRECTION'; direction?: 'auto' | 'up' | 'down' }
+  | { type: 'TOGGLE_STEM_DIRECTION'; direction?: 'auto' | 'up' | 'down' | 'none' }
+  | { type: 'CYCLE_NOTEHEAD' }
+  | { type: 'SET_NOTEHEAD'; notehead: NoteheadType }
+  | { type: 'BATCH_CYCLE_NOTEHEAD' }
+  | { type: 'BATCH_SET_NOTEHEAD'; notehead: NoteheadType }
   | { type: 'LOAD_SCORE'; score: Score }
   | { type: 'SET_STAFF_LYRICS'; staffIndex: number; lyrics: string[] }
   | { type: 'SET_STAFF_VERSES'; staffIndex: number; verses: string[][] }
@@ -72,6 +81,15 @@ export type ScoreAction =
   | { type: 'ADD_STAFF_VERSE'; staffIndex: number }
   | { type: 'REMOVE_STAFF_VERSE'; staffIndex: number; verseIndex: number }
   | { type: 'SET_STAFF_LYRIC_PARTS'; staffIndex: number; parts: LyricPart[] }
+  | { type: 'SET_ACTIVE_LYRIC_INPUT'; input: ActiveLyricInput | null }
+  | {
+      type: 'SET_NOTE_LYRIC';
+      staffIndex: number;
+      noteId: string;
+      verseIndex: number;
+      text: string;
+      trailingHyphen?: boolean;
+    }
   | { type: 'UNDO' }
   | { type: 'REDO' }
   | { type: 'SET_SELECTION_RANGE'; range: SelectionRange | null; anchorIndex?: number }
@@ -91,7 +109,7 @@ export type ScoreAction =
   | { type: 'TOGGLE_GLISSANDO_RANGE'; style?: GlissandoStyle; text?: 'gliss.' | 'port.' | 'none' }
   | { type: 'TOGGLE_BEAM' }
   | { type: 'BATCH_TOGGLE_BEAM' }
-  | { type: 'BATCH_TOGGLE_TUPLET'; actual?: number; normal?: number }
+  | { type: 'BATCH_TOGGLE_TUPLET'; actual?: number; normal?: number; bracket?: boolean; displayMode?: TupletDisplayMode; placement?: TupletPlacement }
   | { type: 'TOGGLE_AUTO_BEAMING' }
   | { type: 'TOGGLE_HAIRPIN_RANGE'; hairpinType: HairpinType }
   | { type: 'TOGGLE_OTTAVA_RANGE'; ottavaType: OttavaType }
@@ -150,6 +168,7 @@ export function createInitialScoreState(initialScore?: Score): ScoreState {
     selectedRange: null,
     selectionAnchorIndex: null,
     clipboard: null,
+    activeLyricInput: null,
   };
 }
 
@@ -408,9 +427,20 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
       const exists = targetElement.pitches.some((p) => p.diatonicOffset === action.pitch.diatonicOffset);
       if (exists) return state;
 
+      // Preserve existing note-level notehead on existing pitches when adding a pitch with a different notehead
+      const existingPitches = targetElement.pitches.map((p) =>
+        p.notehead === undefined && targetElement.notehead
+          ? { ...p, notehead: targetElement.notehead }
+          : p
+      );
+      const newPitch = {
+        ...action.pitch,
+        ...(action.pitch.notehead ? { notehead: action.pitch.notehead } : {}),
+      };
+
       const updatedNote: NoteElement = {
         ...targetElement,
-        pitches: [...targetElement.pitches, action.pitch].sort((a, b) => a.diatonicOffset - b.diatonicOffset),
+        pitches: [...existingPitches, newPitch].sort((a, b) => a.diatonicOffset - b.diatonicOffset),
       };
 
       const newElements = [...staff.elements];
@@ -564,6 +594,64 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
       const newScore = { ...state.present, staves: newStaves };
 
       return pushHistory(state, newScore);
+    }
+
+    case 'CYCLE_NOTEHEAD': {
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff || staff.elements.length === 0) return state;
+      let targetIndex = -1;
+      if (state.cursorIndex < staff.elements.length && staff.elements[state.cursorIndex]?.type === 'note') {
+        targetIndex = state.cursorIndex;
+      } else if (state.cursorIndex > 0 && staff.elements[state.cursorIndex - 1]?.type === 'note') {
+        targetIndex = state.cursorIndex - 1;
+      } else if (staff.elements[0]?.type === 'note') {
+        targetIndex = 0;
+      }
+      if (targetIndex === -1) return state;
+      const targetElement = staff.elements[targetIndex] as NoteElement;
+
+      const currentHead: NoteheadType = targetElement.notehead || 'standard';
+      const order: NoteheadType[] = ['standard', 'diamond', 'x', 'chant'];
+      const nextHead = order[(order.indexOf(currentHead) + 1) % order.length];
+
+      const updatedNote: NoteElement = {
+        ...targetElement,
+        notehead: nextHead,
+      };
+
+      const newElements = [...staff.elements];
+      newElements[targetIndex] = updatedNote;
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
+    case 'SET_NOTEHEAD': {
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff || staff.elements.length === 0) return state;
+      let targetIndex = -1;
+      if (state.cursorIndex < staff.elements.length && staff.elements[state.cursorIndex]?.type === 'note') {
+        targetIndex = state.cursorIndex;
+      } else if (state.cursorIndex > 0 && staff.elements[state.cursorIndex - 1]?.type === 'note') {
+        targetIndex = state.cursorIndex - 1;
+      } else if (staff.elements[0]?.type === 'note') {
+        targetIndex = 0;
+      }
+      if (targetIndex === -1) return state;
+      const targetElement = staff.elements[targetIndex] as NoteElement;
+
+      const updatedNote: NoteElement = {
+        ...targetElement,
+        notehead: action.notehead,
+      };
+
+      const newElements = [...staff.elements];
+      newElements[targetIndex] = updatedNote;
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
     }
 
     case 'TOGGLE_BEAM': {
@@ -847,6 +935,77 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
         verses,
         lyrics,
       };
+      const newScore = { ...state.present, staves: newStaves };
+      return pushHistory(state, newScore);
+    }
+
+    case 'SET_ACTIVE_LYRIC_INPUT': {
+      return {
+        ...state,
+        activeLyricInput: action.input,
+      };
+    }
+
+    case 'SET_NOTE_LYRIC': {
+      const staff = state.present.staves[action.staffIndex];
+      if (!staff) return state;
+
+      const noteIndex = staff.elements.findIndex(
+        (e) => e.type === 'note' && e.id === action.noteId
+      );
+      if (noteIndex === -1) return state;
+
+      const targetNote = staff.elements[noteIndex] as NoteElement;
+      const formattedText = action.trailingHyphen ? (action.text.endsWith('-') ? action.text : `${action.text}-`) : action.text;
+
+      const updatedLyricsMap = {
+        ...(targetNote.lyrics || {}),
+        [action.verseIndex]: formattedText,
+      };
+
+      const updatedNote: NoteElement = {
+        ...targetNote,
+        lyrics: updatedLyricsMap,
+        lyric: action.verseIndex === 0 ? formattedText : targetNote.lyric,
+      };
+
+      const newElements = [...staff.elements];
+      newElements[noteIndex] = updatedNote;
+
+      // Synchronize with staff.verses[verseIndex]
+      const voicedNotes = newElements.filter((e): e is NoteElement => e.type === 'note');
+      const voicedIndex = voicedNotes.findIndex((n) => n.id === action.noteId);
+
+      const currentVerses = staff.verses
+        ? [...staff.verses.map((v) => [...v])]
+        : staff.lyrics
+        ? [[...staff.lyrics]]
+        : [[]];
+
+      while (currentVerses.length <= action.verseIndex) {
+        currentVerses.push([]);
+      }
+
+      const verseTokens = [...currentVerses[action.verseIndex]];
+      while (verseTokens.length < voicedNotes.length) {
+        verseTokens.push('');
+      }
+      if (voicedIndex !== -1) {
+        verseTokens[voicedIndex] = formattedText;
+      }
+      currentVerses[action.verseIndex] = verseTokens;
+
+      const primaryLyrics =
+        action.verseIndex === 0 ? verseTokens : staff.lyrics || currentVerses[0] || [];
+
+      const newStaves = [...state.present.staves];
+      newStaves[action.staffIndex] = {
+        ...staff,
+        elements: newElements,
+        verses: currentVerses,
+        lyrics: primaryLyrics,
+      };
+
       const newScore = { ...state.present, staves: newStaves };
       return pushHistory(state, newScore);
     }
@@ -1283,6 +1442,60 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
       return pushHistory(state, { ...state.present, staves: newStaves });
     }
 
+    case 'BATCH_CYCLE_NOTEHEAD': {
+      if (!state.selectedRange) return state;
+      const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
+      const end = Math.max(state.selectedRange.startIndex, state.selectedRange.endIndex);
+      if (start === end) return state;
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff) return state;
+
+      const notesInRange = staff.elements
+        .slice(start, end)
+        .filter((e): e is NoteElement => e.type === 'note');
+      if (notesInRange.length === 0) return state;
+
+      const order: NoteheadType[] = ['standard', 'diamond', 'x', 'chant'];
+      const newElements = staff.elements.map((elem, idx) => {
+        if (idx >= start && idx < end && elem.type === 'note') {
+          const currentHead: NoteheadType = elem.notehead || 'standard';
+          const nextHead = order[(order.indexOf(currentHead) + 1) % order.length];
+          return {
+            ...elem,
+            notehead: nextHead,
+          };
+        }
+        return elem;
+      });
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
+    case 'BATCH_SET_NOTEHEAD': {
+      if (!state.selectedRange) return state;
+      const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
+      const end = Math.max(state.selectedRange.startIndex, state.selectedRange.endIndex);
+      if (start === end) return state;
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff) return state;
+
+      const newElements = staff.elements.map((elem, idx) => {
+        if (idx >= start && idx < end && elem.type === 'note') {
+          return {
+            ...elem,
+            notehead: action.notehead,
+          };
+        }
+        return elem;
+      });
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
     case 'BATCH_TOGGLE_BEAM': {
       if (!state.selectedRange) return state;
       const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
@@ -1368,7 +1581,13 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
         } else {
           newElements[targetIdx] = {
             ...elem,
-            tuplet: { actual: action.actual ?? 3, normal: action.normal ?? 2 },
+            tuplet: {
+              actual: action.actual ?? 3,
+              normal: action.normal ?? 2,
+              ...(action.bracket !== undefined ? { bracket: action.bracket } : {}),
+              ...(action.displayMode !== undefined ? { displayMode: action.displayMode } : {}),
+              ...(action.placement !== undefined ? { placement: action.placement } : {}),
+            },
           };
         }
         const newStaves = [...state.present.staves];
@@ -1400,6 +1619,9 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
               tuplet: {
                 actual: actualCount,
                 normal: normalCount,
+                ...(action.bracket !== undefined ? { bracket: action.bracket } : {}),
+                ...(action.displayMode !== undefined ? { displayMode: action.displayMode } : {}),
+                ...(action.placement !== undefined ? { placement: action.placement } : {}),
               },
             };
           }

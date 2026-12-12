@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   ScoreInfo,
   PageSetupConfig,
+  HeaderCompactness,
   ScoreFontsConfig,
   ScoreFontCategory,
   FontSetting,
@@ -11,6 +12,7 @@ import {
   DEFAULT_SCORE_FONTS,
   resolvePageSetup,
   resolveScoreFonts,
+  computeScoreHeaderHeight,
 } from '../../engine/layout/geometry';
 import { X, Sliders, Type, RotateCcw, Check } from 'lucide-react';
 
@@ -91,6 +93,14 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
       rightMm: String(resolved.margins.rightMm),
     };
   });
+  const [headerCompactness, setHeaderCompactness] = useState<HeaderCompactness>(() => {
+    const resolved = resolvePageSetup(scoreInfo.pageSetup);
+    return resolved.headerCompactness ?? 'standard';
+  });
+  const [headerSpacingInput, setHeaderSpacingInput] = useState<string>(() => {
+    const resolved = resolvePageSetup(scoreInfo.pageSetup);
+    return String(resolved.headerSpacing ?? 24);
+  });
   const [fonts, setFonts] = useState<ScoreFontsConfig>(() =>
     resolveScoreFonts(scoreInfo.fonts)
   );
@@ -107,6 +117,8 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
       setStaffScale(resolvedPage.staffScale);
       setSystemSpacingInput(String(resolvedPage.systemSpacing));
       setStaffSpacingInput(String(resolvedPage.staffSpacing));
+      setHeaderCompactness(resolvedPage.headerCompactness ?? 'standard');
+      setHeaderSpacingInput(String(resolvedPage.headerSpacing ?? 24));
       setMarginsInput({
         topMm: String(resolvedPage.margins.topMm),
         bottomMm: String(resolvedPage.margins.bottomMm),
@@ -223,10 +235,26 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
     setStaffSpacingInput(String(Math.round(DEFAULT_PAGE_SETUP.staffSpacing * ratio)));
   };
 
+  const handleHeaderSpacingBlur = () => {
+    const defaultSpacing =
+      headerCompactness === 'compact' ? 16 : headerCompactness === 'spacious' ? 32 : 24;
+    const clamped = parseOrClamp(headerSpacingInput, 0, 100, defaultSpacing);
+    setHeaderSpacingInput(String(clamped));
+  };
+
+  const handleCompactnessChange = (newCompactness: HeaderCompactness) => {
+    setHeaderCompactness(newCompactness);
+    const defaultSpacing =
+      newCompactness === 'compact' ? 16 : newCompactness === 'spacious' ? 32 : 24;
+    setHeaderSpacingInput(String(defaultSpacing));
+  };
+
   const handleResetDefaults = () => {
     setStaffScale(DEFAULT_PAGE_SETUP.staffScale);
     setSystemSpacingInput(String(DEFAULT_PAGE_SETUP.systemSpacing));
     setStaffSpacingInput(String(DEFAULT_PAGE_SETUP.staffSpacing));
+    setHeaderCompactness(DEFAULT_PAGE_SETUP.headerCompactness ?? 'standard');
+    setHeaderSpacingInput(String(DEFAULT_PAGE_SETUP.headerSpacing ?? 24));
     setMarginsInput({
       topMm: String(DEFAULT_PAGE_SETUP.margins.topMm),
       bottomMm: String(DEFAULT_PAGE_SETUP.margins.bottomMm),
@@ -259,6 +287,14 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
       30,
       160,
       DEFAULT_PAGE_SETUP.staffSpacing
+    );
+    const defaultHeaderSpacing =
+      headerCompactness === 'compact' ? 16 : headerCompactness === 'spacious' ? 32 : 24;
+    const finalHeaderSpacing = parseOrClamp(
+      headerSpacingInput,
+      0,
+      100,
+      defaultHeaderSpacing
     );
     const finalTopMm = parseOrClamp(
       marginsInput.topMm,
@@ -295,6 +331,8 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
       staffScale: clamp(staffScale, 0.25, 3.0),
       systemSpacing: finalSystemSpacing,
       staffSpacing: finalStaffSpacing,
+      headerSpacing: finalHeaderSpacing,
+      headerCompactness,
       pageWidthMm: DEFAULT_PAGE_SETUP.pageWidthMm,
       pageHeightMm: DEFAULT_PAGE_SETUP.pageHeightMm,
       margins: {
@@ -624,6 +662,99 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
                       className="w-full border border-slate-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Score Header & Spacing Section (TASK-38) */}
+              <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wide">
+                    Score Header & Spacing
+                  </span>
+                  <span
+                    data-testid="header-compactness-display"
+                    className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 font-mono text-xs font-bold capitalize"
+                  >
+                    {headerCompactness} (~{computeScoreHeaderHeight(
+                      scoreInfo,
+                      {
+                        headerCompactness,
+                        headerSpacing: parseOrClamp(
+                          headerSpacingInput,
+                          0,
+                          100,
+                          headerCompactness === 'compact' ? 16 : headerCompactness === 'spacious' ? 32 : 24
+                        ),
+                      },
+                      fonts
+                    )}px)
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mb-3">
+                  Control the vertical space reserved for the score title and metadata on Page 1. Compact mode frees up height for additional systems.
+                </p>
+
+                {/* Compactness Presets */}
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Header Density Preset
+                    </label>
+                    <div className="flex gap-2">
+                      {(['compact', 'standard', 'spacious'] as const).map((density) => (
+                        <button
+                          key={density}
+                          type="button"
+                          data-testid={`header-density-${density}`}
+                          onClick={() => handleCompactnessChange(density)}
+                          className={`px-3 py-1.5 text-xs rounded border transition-colors capitalize cursor-pointer font-medium ${
+                            headerCompactness === density
+                              ? 'bg-blue-600 text-white border-blue-600 font-bold'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {density}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Header Spacing Input */}
+                  <div className="w-full sm:w-auto">
+                    <label
+                      htmlFor="header-spacing"
+                      className="block text-xs font-medium text-slate-600 mb-1"
+                    >
+                      Header Spacing (px)
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        id="header-spacing"
+                        aria-label="Header Spacing"
+                        data-testid="header-spacing-input"
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={headerSpacingInput}
+                        onChange={(e) => setHeaderSpacingInput(e.target.value)}
+                        onBlur={handleHeaderSpacingBlur}
+                        className="w-24 border border-slate-300 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-center font-mono font-bold"
+                      />
+                      <span className="text-xs text-slate-500 font-bold">px</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* First-Page Capacity Preview Callout */}
+                <div className="mt-3 pt-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+                  <span>Page 1 System Capacity Impact:</span>
+                  <span className="font-semibold text-blue-700" data-testid="header-capacity-indicator">
+                    {headerCompactness === 'compact'
+                      ? 'Maximum music capacity (+1 to 2 staves)'
+                      : headerCompactness === 'spacious'
+                      ? 'Spacious classical layout'
+                      : 'Balanced standard layout'}
+                  </span>
                 </div>
               </div>
             </div>

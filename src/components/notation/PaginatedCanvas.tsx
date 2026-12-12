@@ -6,7 +6,16 @@ import {
   computeMultiMeasureRests,
   computeEffectiveSystemWidth,
 } from '../../engine/layout/pagination';
-import { resolvePageSetup, resolveScoreFonts, getPageDimensions, STAFF_HEIGHT, getFinalBarlineLayout } from '../../engine/layout/geometry';
+import {
+  resolvePageSetup,
+  resolveScoreFonts,
+  getPageDimensions,
+  STAFF_HEIGHT,
+  getFinalBarlineLayout,
+  computeStaffBeams,
+  computeStaffLyricsLayout,
+  calculatePitchY,
+} from '../../engine/layout/geometry';
 import { StaffSvg } from './StaffSvg';
 import { Printer } from 'lucide-react';
 
@@ -109,19 +118,42 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
         >
           <div className="flex-1 flex flex-col">
             {/* Page 1 Score Header */}
-            {pageIdx === 0 && (
-              <div className="mb-8 border-b pb-4">
-                <div className="text-center">
-                  <h1 className="text-slate-900" style={getFontStyle(fonts.title)}>
-                    {score.info.title || 'Untitled Score'}
-                  </h1>
-                  {score.info.subtitle && (
-                    <p className="text-slate-600 mt-1" style={getFontStyle(fonts.subtitle)}>
-                      {score.info.subtitle}
-                    </p>
-                  )}
-                </div>
-                <div className="flex justify-between items-end mt-4 text-xs font-serif text-slate-700">
+            {pageIdx === 0 && (() => {
+              const compactness = pageSetup.headerCompactness || 'standard';
+              const customSpacing = pageSetup.headerSpacing;
+              const containerClass =
+                compactness === 'compact'
+                  ? 'border-b pb-2'
+                  : compactness === 'spacious'
+                  ? 'border-b pb-4'
+                  : 'border-b pb-3';
+
+              const defaultMb = compactness === 'compact' ? 16 : compactness === 'spacious' ? 32 : 24;
+              const marginBottomPx = customSpacing !== undefined ? customSpacing : defaultMb;
+
+              const subtitleMarginClass =
+                compactness === 'compact' ? 'mt-0.5' : compactness === 'spacious' ? 'mt-2' : 'mt-1';
+
+              const metaMarginClass =
+                compactness === 'compact' ? 'mt-2' : compactness === 'spacious' ? 'mt-6' : 'mt-4';
+
+              return (
+                <div
+                  data-testid="paginated-score-header"
+                  className={containerClass}
+                  style={{ marginBottom: `${marginBottomPx}px` }}
+                >
+                  <div className="text-center">
+                    <h1 className="text-slate-900" style={getFontStyle(fonts.title)}>
+                      {score.info.title || 'Untitled Score'}
+                    </h1>
+                    {score.info.subtitle && (
+                      <p className={`text-slate-600 ${subtitleMarginClass}`} style={getFontStyle(fonts.subtitle)}>
+                        {score.info.subtitle}
+                      </p>
+                    )}
+                  </div>
+                  <div className={`flex justify-between items-end ${metaMarginClass} text-xs font-serif text-slate-700`}>
                   <div>
                     {score.info.lyricist && (
                       <div style={getFontStyle(fonts.lyricist)}>Words: {score.info.lyricist}</div>
@@ -149,11 +181,134 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                   </div>
                 </div>
               </div>
-            )}
+            );
+          })()}
 
             {/* Systems */}
             <div className="flex flex-col" style={{ gap: `${pageSetup.systemSpacing}px` }}>
-              {page.systems.map((system, sysIdx) => (
+              {page.systems.map((system, sysIdx) => {
+                const scale = pageSetup.staffScale;
+                const staffSpacing = pageSetup.staffSpacing;
+
+                // Pre-compute exact rendered SVG height & top Y offset for every staff in this system
+                // so connecting barlines between staves always align to the exact pixel (even with lyrics/substaff beams)
+                const preparedStaves = system.staves.map((staffObj) => {
+                  const fullStaff =
+                    score.staves.find((s) => s.id === staffObj.staffId) || score.staves[0];
+                  const childSubstaff = score.staves.find((s) => s.substaffOf === fullStaff.id);
+                  const positionedElements =
+                    staffObj.positionedElements ||
+                    computeJustifiedStaffElementPositions(
+                      staffObj.elements,
+                      systemWidth,
+                      system.isLastSystem,
+                      undefined,
+                      undefined,
+                      scale
+                    );
+                  const multiMeasureRests =
+                    staffObj.multiMeasureRests ||
+                    (score.info.multiMeasureRests
+                      ? computeMultiMeasureRests(positionedElements)
+                      : undefined);
+                  const subElems = childSubstaff ? (staffObj.substaffElements ?? []) : undefined;
+                  const subPos = staffObj.substaffPositionedElements ?? [];
+
+                  // Match StaffSvg's exact downward beam/stem clearance and lyric height math
+                  const activeTimeSig = staffObj.elements.find((e) => e.type === 'time') as
+                    | import('../../types/score').TimeSignatureElement
+                    | undefined;
+                  const pBeams = computeStaffBeams(
+                    positionedElements,
+                    centerY,
+                    activeTimeSig,
+                    scale,
+                    childSubstaff ? 'voice-1' : undefined,
+                    score.info.autoBeaming === true
+                  );
+                  const sBeams =
+                    subElems && subElems.length > 0 && subPos.length > 0
+                      ? computeStaffBeams(subPos, centerY, activeTimeSig, scale, 'voice-2', score.info.autoBeaming === true)
+                      : [];
+                  let lowestDownY = -Infinity;
+                  for (const bg of [...pBeams, ...sBeams]) {
+                    if (bg.stemDirection === 'down') {
+                      for (const bn of bg.notes) {
+                        if (bn.stemTipY > lowestDownY) lowestDownY = bn.stemTipY;
+                      }
+                    }
+                  }
+                  if (subElems && subElems.length > 0) {
+                    const sBeamedIds = new Set(sBeams.flatMap((bg) => bg.notes.map((bn) => bn.note.id)));
+                    for (const el of subElems) {
+                      if (el.type === 'note' && !sBeamedIds.has(el.id) && el.duration > 1 && el.stemDirection !== 'none') {
+                        const ys = (el.pitches || []).map((p) => calculatePitchY(centerY, p.diatonicOffset, scale));
+                        if (ys.length > 0) {
+                          const stemBot = Math.max(...ys) + 26 * scale;
+                          if (stemBot > lowestDownY) lowestDownY = stemBot;
+                        }
+                      }
+                    }
+                  }
+
+                  const pLyrics = computeStaffLyricsLayout(
+                    staffObj.elements,
+                    fullStaff.lyrics,
+                    positionedElements,
+                    centerY,
+                    fullStaff.verses,
+                    fullStaff.elements,
+                    scale,
+                    lowestDownY !== -Infinity ? { baselineOffsetY: lowestDownY + 15 * scale } : undefined
+                  );
+                  const maxPrimaryY =
+                    pLyrics.syllables.length > 0
+                      ? Math.max(...pLyrics.syllables.map((s) => s.y)) + 16 * scale
+                      : 0;
+                  const subPlacement = childSubstaff?.lyricPlacement ?? 'above';
+                  const sLyrics =
+                    subElems && subElems.length > 0 && subPos.length > 0 && subPlacement === 'below'
+                      ? computeStaffLyricsLayout(
+                          subElems,
+                          childSubstaff?.lyrics || [],
+                          subPos,
+                          centerY,
+                          childSubstaff?.verses,
+                          undefined,
+                          scale,
+                          {
+                            placement: 'below',
+                            baselineOffsetY:
+                              pLyrics.syllables.length > 0
+                                ? Math.max(...pLyrics.syllables.map((s) => s.y)) + 18 * scale
+                                : centerY + 38 * scale,
+                          }
+                        )
+                      : { syllables: [] };
+                  const maxSubY =
+                    sLyrics.syllables.length > 0
+                      ? Math.max(...sLyrics.syllables.map((s) => s.y)) + 16 * scale
+                      : 0;
+                  const renderedHeight = Math.max(centerY * 2, Math.max(maxPrimaryY, maxSubY) + 8 * scale);
+
+                  return {
+                    staffObj,
+                    fullStaff,
+                    childSubstaff,
+                    positionedElements,
+                    multiMeasureRests,
+                    renderedHeight,
+                  };
+                });
+
+                const staffTopOffsets: number[] = [];
+                let accY = 0;
+                for (let i = 0; i < preparedStaves.length; i++) {
+                  staffTopOffsets.push(accY);
+                  accY += preparedStaves[i].renderedHeight + staffSpacing;
+                }
+
+                return (
                 <div
                   key={sysIdx}
                   id={`page-system-${pageIdx}-${sysIdx}`}
@@ -179,25 +334,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                           {system.startMeasureNumber}
                         </div>
                       )}
-                    {system.staves.map((staffObj) => {
-                      const fullStaff =
-                        score.staves.find((s) => s.id === staffObj.staffId) || score.staves[0];
-                      const childSubstaff = score.staves.find((s) => s.substaffOf === fullStaff.id);
-                      const positionedElements =
-                        staffObj.positionedElements ||
-                        computeJustifiedStaffElementPositions(
-                          staffObj.elements,
-                          systemWidth,
-                          system.isLastSystem,
-                          undefined,
-                          undefined,
-                          pageSetup.staffScale
-                        );
-                      const multiMeasureRests =
-                        staffObj.multiMeasureRests ||
-                        (score.info.multiMeasureRests
-                          ? computeMultiMeasureRests(positionedElements)
-                          : undefined);
+                    {preparedStaves.map(({ staffObj, fullStaff, childSubstaff, positionedElements, multiMeasureRests, renderedHeight }) => {
                       return (
                         <div key={staffObj.staffId} className="relative">
                           {pageIdx === 0 && sysIdx === 0 && fullStaff.name && (
@@ -221,12 +358,16 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                             isMergedSubstaff={Boolean(childSubstaff)}
                             substaffElements={childSubstaff ? (staffObj.substaffElements ?? []) : undefined}
                             substaffPositionedElements={staffObj.substaffPositionedElements}
+                            substaffLyrics={childSubstaff?.lyrics}
+                            substaffVerses={childSubstaff?.verses}
+                            substaffLyricPlacement={childSubstaff?.lyricPlacement ?? 'above'}
                             multiMeasureRests={multiMeasureRests}
                             fullStaffElements={fullStaff.elements}
                             scale={pageSetup.staffScale}
                             fonts={fonts}
                             autoBeaming={score.info.autoBeaming === true}
                             isPageView={true}
+                            svgHeightOverride={renderedHeight}
                           />
                         </div>
                       );
@@ -234,29 +375,12 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
 
                     {/* Continuous system barlines connecting grouped staves */}
                     {system.staves.length > 1 && score.info.connectStaves !== false && (() => {
-                      const topStaffPos =
-                        system.staves[0].positionedElements ||
-                        computeJustifiedStaffElementPositions(
-                          system.staves[0].elements,
-                          systemWidth,
-                          system.isLastSystem,
-                          undefined,
-                          undefined,
-                          pageSetup.staffScale
-                        );
-                      const topStaffMm =
-                        system.staves[0].multiMeasureRests ||
-                        (score.info.multiMeasureRests
-                          ? computeMultiMeasureRests(topStaffPos)
-                          : undefined);
+                      const topStaffPos = preparedStaves[0].positionedElements;
+                      const topStaffMm = preparedStaves[0].multiMeasureRests;
                       const hiddenBarIds = new Set(topStaffMm?.flatMap((mm) => mm.hiddenElementIds) || []);
                       const barPositions = topStaffPos.filter(
                         (p) => p.element.type === 'bar' && !hiddenBarIds.has(p.element.id)
                       );
-
-                      const scale = pageSetup.staffScale;
-                      const staffSpacing = pageSetup.staffSpacing;
-                      const staffStride = centerY * 2 + staffSpacing;
 
                       const isBeamedWithNext = (staffIdx: number) => {
                         const s = score.staves.find((st) => st.id === system.staves[staffIdx]?.staffId);
@@ -270,8 +394,8 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                         >
                           {/* Single clean start barline for each staff */}
                           {system.staves.map((_, sIdx) => {
-                            const yTop = Math.round(sIdx * staffStride + centerY - 20 * scale);
-                            const yBottom = Math.round(sIdx * staffStride + centerY + 20 * scale);
+                            const yTop = Math.round(staffTopOffsets[sIdx] + centerY - 20 * scale);
+                            const yBottom = Math.round(staffTopOffsets[sIdx] + centerY + 20 * scale);
                             return (
                               <line
                                 key={`start-staff-${sIdx}`}
@@ -288,8 +412,8 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                           {/* Connected start barline between beamed staves */}
                           {Array.from({ length: system.staves.length - 1 }).map((_, gapIdx) => {
                             if (!isBeamedWithNext(gapIdx)) return null;
-                            const y1 = Math.round(gapIdx * staffStride + centerY + 20 * scale);
-                            const y2 = Math.round((gapIdx + 1) * staffStride + centerY - 20 * scale);
+                            const y1 = Math.round(staffTopOffsets[gapIdx] + centerY + 20 * scale);
+                            const y2 = Math.round(staffTopOffsets[gapIdx + 1] + centerY - 20 * scale);
                             return (
                               <line
                                 key={`start-conn-gap-${gapIdx}`}
@@ -310,8 +434,8 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
 
                             return Array.from({ length: system.staves.length - 1 }).map((_, gapIdx) => {
                               if (!isBeamedWithNext(gapIdx)) return null;
-                              const y1 = Math.round(gapIdx * staffStride + centerY + 20 * scale);
-                              const y2 = Math.round((gapIdx + 1) * staffStride + centerY - 20 * scale);
+                              const y1 = Math.round(staffTopOffsets[gapIdx] + centerY + 20 * scale);
+                              const y2 = Math.round(staffTopOffsets[gapIdx + 1] + centerY - 20 * scale);
 
                               if (barType === 'double') {
                                 return (
@@ -391,7 +515,8 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                     })()}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 

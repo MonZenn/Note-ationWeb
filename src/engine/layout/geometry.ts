@@ -5,11 +5,14 @@ import {
   TimeSignatureElement,
   ClefType,
   PageSetupConfig,
+  HeaderCompactness,
+  ScoreInfo,
   ScoreFontsConfig,
   FontSetting,
   DurationValue,
   TiePair,
   OttavaType,
+  TupletDisplayMode,
 } from '../../types/score';
 
 export const KEY_SIGNATURE_OFFSETS: Record<ClefType, { sharps: number[]; flats: number[] }> = {
@@ -37,12 +40,18 @@ export const KEY_SIGNATURE_OFFSETS: Record<ClefType, { sharps: number[]; flats: 
     // Flats:  B3, E4, A3, D4, G3, C4, F3
     flats:  [1, 4, 0, 3, -1, 2, -2],
   },
+  percussion: {
+    sharps: [],
+    flats: [],
+  },
 };
 
 export const DEFAULT_PAGE_SETUP: PageSetupConfig = {
   staffScale: 0.75,
   staffSpacing: 45,
   systemSpacing: 55,
+  headerSpacing: 24,
+  headerCompactness: 'standard',
   pageWidthMm: 215.9,
   pageHeightMm: 279.4,
   margins: {
@@ -66,7 +75,16 @@ export const DEFAULT_SCORE_FONTS: ScoreFontsConfig = {
 };
 
 export function resolvePageSetup(
-  pageSetup?: Partial<PageSetupConfig> | { staffScale?: number; staffSpacing?: number; systemSpacing?: number; pageWidthMm?: number; pageHeightMm?: number; margins?: Partial<PageSetupConfig['margins']> }
+  pageSetup?: Partial<PageSetupConfig> | {
+    staffScale?: number;
+    staffSpacing?: number;
+    systemSpacing?: number;
+    headerSpacing?: number;
+    headerCompactness?: HeaderCompactness;
+    pageWidthMm?: number;
+    pageHeightMm?: number;
+    margins?: Partial<PageSetupConfig['margins']>;
+  }
 ): PageSetupConfig {
   const p = pageSetup || {};
   const rawScale = p.staffScale ?? DEFAULT_PAGE_SETUP.staffScale;
@@ -95,10 +113,18 @@ export function resolvePageSetup(
     rightMm: validateNonNegative(m.rightMm, DEFAULT_PAGE_SETUP.margins.rightMm),
   };
 
+  const headerSpacing = validateNonNegative(p.headerSpacing, DEFAULT_PAGE_SETUP.headerSpacing ?? 24);
+  const headerCompactness: HeaderCompactness =
+    p.headerCompactness === 'compact' || p.headerCompactness === 'spacious' || p.headerCompactness === 'standard'
+      ? p.headerCompactness
+      : 'standard';
+
   return {
     staffScale,
     staffSpacing,
     systemSpacing,
+    headerSpacing,
+    headerCompactness,
     pageWidthMm,
     pageHeightMm,
     margins,
@@ -140,6 +166,114 @@ export function resolveScoreFonts(
     chordsAndText: { ...DEFAULT_SCORE_FONTS.chordsAndText, ...(f.chordsAndText || {}) },
     staffLabels: { ...DEFAULT_SCORE_FONTS.staffLabels, ...(f.staffLabels || {}) },
   };
+}
+
+/**
+ * Computes dynamic header height for Page 1 based on metadata present, typography, and compactness.
+ * Bounds:
+ * - 'compact': ~70px - 95px
+ * - 'standard': ~140px - 165px
+ * - 'spacious': ~180px - 210px
+ */
+export function computeScoreHeaderHeight(
+  scoreInfo?: ScoreInfo,
+  pageSetupConfig?: Partial<PageSetupConfig>,
+  scoreFonts?: Partial<ScoreFontsConfig>
+): number {
+  const info = scoreInfo || {
+    title: '',
+    subtitle: '',
+    composer: '',
+    lyricist: '',
+    arranger: '',
+    tempo: 120,
+    copyright: '',
+  };
+  const ps = resolvePageSetup(pageSetupConfig);
+  const fonts = resolveScoreFonts(scoreFonts);
+
+  const ptToPx = 96 / 72; // 1.3333 px per pt
+  const compactness = ps.headerCompactness || 'standard';
+
+  // Density configurations
+  const config = {
+    compact: {
+      titleLineHeight: 1.15,
+      subtitleLineHeight: 1.15,
+      metadataLineHeight: 1.15,
+      titleSubtitleGap: 2, // mt-0.5
+      titleMetaGap: 8,     // mt-2
+      bottomPadding: 8,    // pb-2
+      defaultSpacing: 16,  // mb-4
+      minHeight: 70,
+      maxHeight: 105,
+    },
+    standard: {
+      titleLineHeight: 1.25,
+      subtitleLineHeight: 1.25,
+      metadataLineHeight: 1.25,
+      titleSubtitleGap: 4,  // mt-1
+      titleMetaGap: 16,     // mt-4
+      bottomPadding: 12,    // pb-3
+      defaultSpacing: 24,   // mb-6
+      minHeight: 130,
+      maxHeight: 175,
+    },
+    spacious: {
+      titleLineHeight: 1.35,
+      subtitleLineHeight: 1.35,
+      metadataLineHeight: 1.35,
+      titleSubtitleGap: 8,  // mt-2
+      titleMetaGap: 24,     // mt-6
+      bottomPadding: 16,    // pb-4
+      defaultSpacing: 32,   // mb-8
+      minHeight: 175,
+      maxHeight: 220,
+    },
+  }[compactness];
+
+  // 1. Title height
+  const titlePt = fonts.title.sizePt || 24;
+  const titleHeight = titlePt * ptToPx * config.titleLineHeight;
+
+  // 2. Subtitle height (if present)
+  let subtitleHeight = 0;
+  if (info.subtitle && info.subtitle.trim().length > 0) {
+    const subtitlePt = fonts.subtitle.sizePt || 14;
+    subtitleHeight = config.titleSubtitleGap + subtitlePt * ptToPx * config.subtitleLineHeight;
+  }
+
+  // 3. Metadata row (composer, lyricist, arranger, tempo, dateText)
+  const hasLeftMeta = Boolean(info.lyricist || info.tempo);
+  const hasRightMeta = Boolean(info.composer || info.arranger || info.dateText);
+  const hasMeta = hasLeftMeta || hasRightMeta;
+
+  let metaHeight = 0;
+  if (hasMeta) {
+    const composerPt = fonts.composer.sizePt || 12;
+    const lyricistPt = fonts.lyricist.sizePt || 11;
+    const maxMetaPt = Math.max(composerPt, lyricistPt, 11);
+    // Left has at most 2 lines (words, tempo)
+    // Right has composer, arranger, dateText (up to 3 lines)
+    const rightLines = (info.composer ? 1 : 0) + (info.arranger ? 1 : 0) + (info.dateText ? 1 : 0);
+    const leftLines = (info.lyricist ? 1 : 0) + (info.tempo ? 1 : 0);
+    const numMetaLines = Math.max(1, Math.min(3, Math.max(leftLines, rightLines)));
+
+    metaHeight = config.titleMetaGap + numMetaLines * (maxMetaPt * ptToPx * config.metadataLineHeight);
+  }
+
+  // 4. Border line & bottom margin
+  const borderLine = 1;
+  const userSpacing = ps.headerSpacing !== undefined ? ps.headerSpacing : config.defaultSpacing;
+
+  const totalRaw = titleHeight + subtitleHeight + metaHeight + config.bottomPadding + borderLine + userSpacing;
+
+  // Bound to density min/max (adjusted by difference between userSpacing and defaultSpacing)
+  const spacingDelta = userSpacing - config.defaultSpacing;
+  const effectiveMin = Math.max(50, config.minHeight + spacingDelta);
+  const effectiveMax = Math.max(effectiveMin, config.maxHeight + spacingDelta);
+
+  return Math.round(Math.max(effectiveMin, Math.min(effectiveMax, totalRaw)));
 }
 
 export const MM_TO_PX = 96 / 25.4;
@@ -301,15 +435,27 @@ export function getElementWidth(element: MusicElement, lyricToken?: string, scal
   }
 
   // Dynamic layout width expansion for lyrics on notes (rests never have lyrics)
+  // Checks staff-level lyricToken, legacy element.lyric, and multi-verse note-attached element.lyrics
   if (element.type === 'note') {
-    const lyric = lyricToken !== undefined ? lyricToken : element.lyric;
-    if (lyric && lyric !== '_') {
-      const textOnly = lyric === '-' ? '-' : lyric.endsWith('-') ? lyric.slice(0, -1) : lyric;
-      const neededWidth = Math.ceil(textOnly.length * 7.5 + 14);
-      if (neededWidth > baseWidth) {
-        baseWidth = neededWidth;
+    const candidates: string[] = [];
+    if (lyricToken !== undefined) candidates.push(lyricToken);
+    if (element.lyric) candidates.push(element.lyric);
+    if (element.lyrics) {
+      for (const val of Object.values(element.lyrics)) {
+        if (val) candidates.push(val);
       }
     }
+    let maxNeeded = baseWidth;
+    for (const candidate of candidates) {
+      if (candidate && candidate !== '_') {
+        const textOnly = candidate === '-' ? '-' : candidate.endsWith('-') ? candidate.slice(0, -1) : candidate;
+        const neededWidth = Math.ceil(textOnly.length * 7.5 + 14);
+        if (neededWidth > maxNeeded) {
+          maxNeeded = neededWidth;
+        }
+      }
+    }
+    baseWidth = maxNeeded;
   }
 
   return Math.round(baseWidth * scale);
@@ -338,7 +484,10 @@ export function computeElementBeatDuration(element: MusicElement): number {
 export function getEffectiveStemDirection(
   note: NoteElement,
   voice?: 'voice-1' | 'voice-2'
-): 'up' | 'down' {
+): 'up' | 'down' | 'none' {
+  if (note.stemDirection === 'none') {
+    return 'none';
+  }
   if (note.stemDirection && note.stemDirection !== 'auto') {
     return note.stemDirection;
   }
@@ -953,8 +1102,8 @@ function getElementQuarterDuration(elem: MusicElement): number {
 
 function determineGroupStemDirection(notes: NoteElement[], voice?: 'voice-1' | 'voice-2'): 'up' | 'down' {
   // If any note has explicit stem direction, check if an explicit preference exists
-  const explicit = notes.find((n) => n.stemDirection && n.stemDirection !== 'auto');
-  if (explicit && explicit.stemDirection !== 'auto') {
+  const explicit = notes.find((n) => n.stemDirection === 'up' || n.stemDirection === 'down');
+  if (explicit && (explicit.stemDirection === 'up' || explicit.stemDirection === 'down')) {
     return explicit.stemDirection;
   }
 
@@ -1063,8 +1212,8 @@ export function computeBeamedGroups(
     const noteEndTime = currentMeasureTime + dur;
     currentMeasureTime = noteEndTime;
 
-    // Durations larger than eighth notes (> 8 means quarter, half, whole) cannot be beamed
-    if (elem.duration < 8) {
+    // Durations larger than eighth notes (> 8 means quarter, half, whole) or stemless notes cannot be beamed
+    if (elem.duration < 8 || elem.stemDirection === 'none') {
       flushActiveGroup();
       continue;
     }
@@ -1396,10 +1545,18 @@ export interface LyricVerseNumberLayout {
   y: number;
 }
 
+export interface LyricExtenderLayout {
+  verseIndex: number;
+  x1: number;
+  x2: number;
+  y: number;
+}
+
 export interface StaffLyricsLayout {
   syllables: LyricSyllableLayout[];
   hyphens: LyricHyphenLayout[];
   verseNumbers?: LyricVerseNumberLayout[];
+  extenders?: LyricExtenderLayout[];
 }
 
 export function getElementVisualCenterX(element: MusicElement, elemX: number): number {
@@ -1419,14 +1576,44 @@ export function computeStaffLyricsLayout(
   centerY: number,
   verses?: string[][],
   fullStaffElements?: MusicElement[],
-  scale: number = 1.0
+  scale: number = 1.0,
+  options?: { baselineOffsetY?: number; placement?: 'above' | 'below' }
 ): StaffLyricsLayout {
   const versesToProcess: string[][] =
     verses && verses.length > 0 ? verses : lyrics && lyrics.length > 0 ? [lyrics] : [];
 
-  if (versesToProcess.length === 0 || elements.length === 0) {
-    return { syllables: [], hyphens: [], verseNumbers: [] };
+  const noteElementsForLyrics = elements.filter(
+    (e): e is NoteElement => e.type === 'note'
+  );
+
+  // If no staff-level verses were provided, check if individual notes have lyrics
+  if (versesToProcess.length === 0) {
+    const hasNoteLyrics = noteElementsForLyrics.some(
+      (n) => (n.lyrics && Object.keys(n.lyrics).length > 0) || Boolean(n.lyric)
+    );
+    if (!hasNoteLyrics || elements.length === 0) {
+      return { syllables: [], hyphens: [], verseNumbers: [], extenders: [] };
+    }
+    // Determine max verse index present on notes
+    let maxV = 0;
+    for (const n of noteElementsForLyrics) {
+      if (n.lyrics) {
+        for (const k of Object.keys(n.lyrics)) {
+          const num = Number(k);
+          if (!isNaN(num) && num > maxV) maxV = num;
+        }
+      }
+    }
+    for (let v = 0; v <= maxV; v++) {
+      versesToProcess.push([]);
+    }
   }
+
+  if (elements.length === 0) {
+    return { syllables: [], hyphens: [], verseNumbers: [], extenders: [] };
+  }
+
+  const placement = options?.placement || 'below';
 
   // Calculate dynamic vertical baseline
   const noteElements = elements.filter((e): e is NoteElement => e.type === 'note');
@@ -1434,19 +1621,35 @@ export function computeStaffLyricsLayout(
     (n.pitches || []).map((p) => calculatePitchY(centerY, p.diatonicOffset, scale))
   );
   const lowestPitchY = allPitchYs.length > 0 ? Math.max(...allPitchYs) : -Infinity;
+  const highestPitchY = allPitchYs.length > 0 ? Math.min(...allPitchYs) : Infinity;
 
   const hasDynamics = elements.some((e) => e.type === 'dynamic');
   const lowestDynamicY = hasDynamics ? centerY + 34 * scale : -Infinity;
 
-  const baseBaselineY = Math.max(
-    centerY + 38 * scale,
-    lowestPitchY !== -Infinity ? lowestPitchY + 18 * scale : -Infinity,
-    lowestDynamicY !== -Infinity ? lowestDynamicY + 16 * scale : -Infinity
-  );
-
-  const noteElementsForLyrics = elements.filter(
-    (e): e is NoteElement => e.type === 'note'
-  );
+  let baseBaselineY: number;
+  if (placement === 'above') {
+    const hasTopMarks = elements.some(
+      (e) => e.type === 'tempo' || e.type === 'volta' || (e.type === 'text' && e.category === 'chord')
+    );
+    const defaultAboveY = Math.min(
+      centerY - (hasTopMarks ? 44 : 32) * scale,
+      highestPitchY !== Infinity ? highestPitchY - 16 * scale : Infinity
+    );
+    baseBaselineY =
+      options?.baselineOffsetY !== undefined
+        ? Math.min(options.baselineOffsetY, defaultAboveY)
+        : defaultAboveY;
+  } else {
+    const defaultBaseBaselineY = Math.max(
+      centerY + 38 * scale,
+      lowestPitchY !== -Infinity ? lowestPitchY + 18 * scale : -Infinity,
+      lowestDynamicY !== -Infinity ? lowestDynamicY + 16 * scale : -Infinity
+    );
+    baseBaselineY =
+      options?.baselineOffsetY !== undefined
+        ? Math.max(options.baselineOffsetY, defaultBaseBaselineY)
+        : defaultBaseBaselineY;
+  }
 
   const globalNoteElements = (fullStaffElements || elements).filter(
     (e): e is NoteElement => e.type === 'note'
@@ -1455,23 +1658,52 @@ export function computeStaffLyricsLayout(
   const syllables: LyricSyllableLayout[] = [];
   const hyphens: LyricHyphenLayout[] = [];
   const verseNumbers: LyricVerseNumberLayout[] = [];
+  const extenders: LyricExtenderLayout[] = [];
 
   for (let vIdx = 0; vIdx < versesToProcess.length; vIdx++) {
-    const verseBaselineY = baseBaselineY + vIdx * (16 * scale);
+    const verseBaselineY =
+      placement === 'above'
+        ? baseBaselineY - vIdx * (14 * scale)
+        : baseBaselineY + vIdx * (16 * scale);
     const tokens = versesToProcess[vIdx] || [];
     let pendingHyphen: { midX: number; verseIndex: number; nextExpectedId?: string } | null = null;
+    let activeMelisma: { startX: number; lastHeldX: number; count: number } | null = null;
+
+    const flushMelisma = () => {
+      if (activeMelisma && activeMelisma.count > 0 && activeMelisma.lastHeldX > activeMelisma.startX + 4 * scale) {
+        extenders.push({
+          verseIndex: vIdx,
+          x1: activeMelisma.startX,
+          x2: activeMelisma.lastHeldX,
+          y: verseBaselineY + 1.5 * scale,
+        });
+      }
+      activeMelisma = null;
+    };
 
     for (let i = 0; i < noteElementsForLyrics.length; i++) {
       const elem = noteElementsForLyrics[i];
+      const prevElem = i > 0 ? noteElementsForLyrics[i - 1] : undefined;
       const globalIdx = globalNoteElements.findIndex((ge) => ge.id === elem.id);
       const tokenIdx = globalIdx !== -1 ? globalIdx : i;
-      const token = tokenIdx < tokens.length ? tokens[tokenIdx] : undefined;
+      const rawToken = tokenIdx < tokens.length ? tokens[tokenIdx] : undefined;
+      const noteSpecificToken = elem.lyrics?.[vIdx] ?? (vIdx === 0 ? elem.lyric : undefined);
+      const token = rawToken !== undefined && rawToken !== '' ? rawToken : noteSpecificToken;
 
       const pos = elemPositions.find((p) => p.element.id === elem.id);
       const elemX = pos ? pos.x : 0;
       const midX = getElementVisualCenterX(elem, elemX);
 
+      // Check if this note continues a melisma via '_' or via an incoming tie from previous note
+      const isTiedContinuation = Boolean(prevElem?.tieOut) && (!token || token === '_');
+      if ((token === '_' || isTiedContinuation) && activeMelisma) {
+        activeMelisma.lastHeldX = midX + 7 * scale;
+        activeMelisma.count += 1;
+        continue;
+      }
+
       if (token === '-') {
+        flushMelisma();
         pendingHyphen = null;
       } else if (pendingHyphen) {
         if (!pendingHyphen.nextExpectedId || pendingHyphen.nextExpectedId === elem.id) {
@@ -1488,14 +1720,19 @@ export function computeStaffLyricsLayout(
       }
 
       if (!token || token === '_') {
+        flushMelisma();
         continue;
       }
 
+      flushMelisma();
+
       let text = token;
+      let endsWithHyphen = false;
       if (token === '-') {
         text = '-';
       } else if (token.endsWith('-')) {
         text = token.slice(0, -1);
+        endsWithHyphen = true;
         const nextGlobalElem =
           globalIdx !== -1 && globalIdx + 1 < globalNoteElements.length
             ? globalNoteElements[globalIdx + 1]
@@ -1515,8 +1752,17 @@ export function computeStaffLyricsLayout(
           x: midX,
           y: verseBaselineY,
         });
+        if (!endsWithHyphen) {
+          const textHalfWidth = Math.max(5 * scale, (text.length * 3.3 + 2) * scale);
+          activeMelisma = {
+            startX: midX + textHalfWidth + 2 * scale,
+            lastHeldX: midX + textHalfWidth + 2 * scale,
+            count: 0,
+          };
+        }
       }
     }
+    flushMelisma();
   }
 
   // Generate verse number callouts placed before the first syllable of each verse per system
@@ -1538,7 +1784,7 @@ export function computeStaffLyricsLayout(
     }
   }
 
-  return { syllables, hyphens, verseNumbers };
+  return { syllables, hyphens, verseNumbers, extenders };
 }
 
 export function getActiveKeyAndClefAtMeasure(
@@ -1774,35 +2020,102 @@ export interface TupletLayoutGroup {
   placement: 'above' | 'below';
   hasBracket: boolean;
   tickY: number;
+  displayMode: TupletDisplayMode;
+  displayText: string;
+  isAllBeamed: boolean;
 }
 
 export function computeTupletGroups(
   elementsWithPositions: { element: MusicElement; x: number; width?: number }[],
   centerY: number,
   scale: number = 1.0,
-  voice?: 'voice-1' | 'voice-2'
+  voice?: 'voice-1' | 'voice-2',
+  beamedNoteIdsOrMap?: Set<string> | Map<string, { stemDirection: 'up' | 'down'; stemTipY?: number } | 'up' | 'down'>
 ): TupletLayoutGroup[] {
   const groups: TupletLayoutGroup[] = [];
   let currentGroup: { element: NoteElement | RestElement; x: number; index: number }[] = [];
+
+  // Helper to extract beamed note IDs and map
+  const beamedNoteIds = beamedNoteIdsOrMap instanceof Map
+    ? new Set(beamedNoteIdsOrMap.keys())
+    : beamedNoteIdsOrMap;
+  const beamedNoteMap = beamedNoteIdsOrMap instanceof Map
+    ? beamedNoteIdsOrMap
+    : undefined;
 
   const flushGroup = () => {
     if (currentGroup.length === 0) return;
     const first = currentGroup[0].element;
     const actual = first.tuplet?.actual ?? currentGroup.length;
     const normal = first.tuplet?.normal ?? (actual === 3 ? 2 : actual <= 4 ? 2 : 4);
+    const displayMode: TupletDisplayMode = first.tuplet?.displayMode ?? 'number';
+
+    let displayText = `${actual}`;
+    if (displayMode === 'ratio' || displayMode === 'ratio-note') {
+      displayText = `${actual}:${normal}`;
+    }
 
     const startX = currentGroup[0].x + 2 * scale;
     const endX = currentGroup[currentGroup.length - 1].x + 16 * scale;
     const numberX = Number(((startX + endX) / 2).toFixed(1));
 
-    // Determine placement
+    // Determine if all elements in group are notes (no rests) and are beamed
+    const isAllBeamed = Boolean(
+      beamedNoteIds &&
+      currentGroup.length >= 2 &&
+      currentGroup.every(
+        (item) => item.element.type === 'note' && beamedNoteIds.has(item.element.id)
+      )
+    );
+
+    // If notes share a single continuous beam, standard Gould engraving omits the bracket
+    let hasBracket = first.tuplet?.bracket !== false;
+    if (first.tuplet?.bracket === undefined && isAllBeamed) {
+      hasBracket = false;
+    }
+
+    // Determine placement:
+    // 1. Honor explicit user placement if defined ('above' | 'below')
+    // 2. If voice is explicitly voice-1 -> above, voice-2 -> below
+    // 3. Follow beam/stem direction (Elaine Gould standard):
+    //    - If notes are beamed or all share stem direction:
+    //      - Stems down (beam below) -> 'below'
+    //      - Stems up (beam above) -> 'above'
+    //    - If mixed stems or rests, default according to majority stem direction or above
+    const userPlacement = first.tuplet?.placement;
     let placement: 'above' | 'below' = 'above';
-    if (voice === 'voice-2') {
+
+    if (userPlacement === 'above' || userPlacement === 'below') {
+      placement = userPlacement;
+    } else if (voice === 'voice-2') {
       placement = 'below';
     } else if (voice === 'voice-1') {
       placement = 'above';
     } else {
-      placement = 'above';
+      // Auto placement: follow stem/beam direction
+      let downStemsCount = 0;
+      let upStemsCount = 0;
+
+      for (const item of currentGroup) {
+        if (item.element.type === 'note') {
+          let dir: 'up' | 'down' | 'none' = 'up';
+          // Check beamedNoteMap first if available
+          if (beamedNoteMap && beamedNoteMap.has(item.element.id)) {
+            const entry = beamedNoteMap.get(item.element.id);
+            dir = typeof entry === 'string' ? entry : (entry?.stemDirection ?? 'up');
+          } else {
+            dir = getEffectiveStemDirection(item.element, voice);
+          }
+          if (dir === 'down') downStemsCount++;
+          else if (dir === 'up') upStemsCount++;
+        }
+      }
+
+      if (downStemsCount > upStemsCount) {
+        placement = 'below';
+      } else {
+        placement = 'above';
+      }
     }
 
     let bracketY: number;
@@ -1815,7 +2128,11 @@ export function computeTupletGroups(
         if (item.element.type === 'note') {
           const ys = item.element.pitches?.map((p) => calculatePitchY(centerY, p.diatonicOffset, scale)) ?? [centerY];
           const topY = Math.min(...ys);
-          const stemDir = getEffectiveStemDirection(item.element, voice);
+          let stemDir = getEffectiveStemDirection(item.element, voice);
+          if (beamedNoteMap && beamedNoteMap.has(item.element.id)) {
+            const entry = beamedNoteMap.get(item.element.id);
+            stemDir = typeof entry === 'string' ? entry : (entry?.stemDirection ?? stemDir);
+          }
           if (stemDir === 'up') {
             minY = Math.min(minY, topY - 32 * scale);
           } else {
@@ -1834,7 +2151,11 @@ export function computeTupletGroups(
         if (item.element.type === 'note') {
           const ys = item.element.pitches?.map((p) => calculatePitchY(centerY, p.diatonicOffset, scale)) ?? [centerY];
           const bottomY = Math.max(...ys);
-          const stemDir = getEffectiveStemDirection(item.element, voice);
+          let stemDir = getEffectiveStemDirection(item.element, voice);
+          if (beamedNoteMap && beamedNoteMap.has(item.element.id)) {
+            const entry = beamedNoteMap.get(item.element.id);
+            stemDir = typeof entry === 'string' ? entry : (entry?.stemDirection ?? stemDir);
+          }
           if (stemDir === 'down') {
             maxY = Math.max(maxY, bottomY + 32 * scale);
           } else {
@@ -1849,6 +2170,15 @@ export function computeTupletGroups(
       numberY = Number((bracketY + 12 * scale).toFixed(1));
     }
 
+    // If bracket is omitted (beamed tuplet), adjust number position slightly closer
+    if (!hasBracket) {
+      if (placement === 'above') {
+        numberY = Number((bracketY + 4 * scale).toFixed(1));
+      } else {
+        numberY = Number((bracketY - 4 * scale).toFixed(1));
+      }
+    }
+
     groups.push({
       elementIds: currentGroup.map((g) => g.element.id),
       actual,
@@ -1859,8 +2189,11 @@ export function computeTupletGroups(
       numberX,
       numberY,
       placement,
-      hasBracket: first.tuplet?.bracket !== false,
+      hasBracket,
       tickY,
+      displayMode,
+      displayText,
+      isAllBeamed,
     });
 
     currentGroup = [];
@@ -1874,7 +2207,11 @@ export function computeTupletGroups(
         const targetActual = first.tuplet?.actual ?? 3;
         if (
           currentGroup.length >= targetActual ||
-          item.element.tuplet.actual !== first.tuplet?.actual
+          item.element.tuplet.actual !== first.tuplet?.actual ||
+          item.element.tuplet.normal !== first.tuplet?.normal ||
+          (item.element.tuplet.groupId !== undefined &&
+            first.tuplet?.groupId !== undefined &&
+            item.element.tuplet.groupId !== first.tuplet.groupId)
         ) {
           flushGroup();
         }

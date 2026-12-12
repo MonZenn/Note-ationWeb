@@ -1,7 +1,91 @@
-import { ClefType, AccidentalType, InstrumentType } from '../../types/score';
+import { ClefType, AccidentalType, InstrumentType, NoteheadType } from '../../types/score';
 import { diatonicOffsetToMidi, midiToFrequency } from '../../utils/pitchUtils';
 
 let audioCtx: AudioContext | null = null;
+let masterBusNode: AudioNode | null = null;
+
+/**
+ * Creates a cached Master Audio Bus with warmth EQ, procedural Stereo Concert Hall Reverb,
+ * and a soft-knee DynamicsCompressorNode limiter to eliminate clipping and digital harshness.
+ * Falls back transparently to ctx.destination in minimal/mock AudioContext environments.
+ */
+function getMasterBus(ctx: AudioContext): AudioNode {
+  if (masterBusNode) return masterBusNode;
+  if (
+    typeof ctx.createDynamicsCompressor !== 'function' ||
+    typeof ctx.createConvolver !== 'function' ||
+    typeof ctx.createBiquadFilter !== 'function' ||
+    typeof ctx.createBuffer !== 'function'
+  ) {
+    return ctx.destination;
+  }
+
+  try {
+    const inputGain = ctx.createGain();
+    inputGain.gain.setValueAtTime(0.88, ctx.currentTime);
+
+    // Subtle acoustic warmth EQ: warm low-mid body + roll off digital harshness above 6kHz
+    const lowShelf = ctx.createBiquadFilter();
+    lowShelf.type = 'lowshelf';
+    lowShelf.frequency.setValueAtTime(220, ctx.currentTime);
+    lowShelf.gain.setValueAtTime(1.8, ctx.currentTime);
+
+    const highShelf = ctx.createBiquadFilter();
+    highShelf.type = 'highshelf';
+    highShelf.frequency.setValueAtTime(5800, ctx.currentTime);
+    highShelf.gain.setValueAtTime(-3.2, ctx.currentTime);
+
+    // Master soft-knee limiter preventing clipping during dense chords/ensembles
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.setValueAtTime(-8, ctx.currentTime);
+    limiter.knee.setValueAtTime(14, ctx.currentTime);
+    limiter.ratio.setValueAtTime(6, ctx.currentTime);
+    limiter.attack.setValueAtTime(0.003, ctx.currentTime);
+    limiter.release.setValueAtTime(0.22, ctx.currentTime);
+
+    // Dry bus
+    const dryGain = ctx.createGain();
+    dryGain.gain.setValueAtTime(0.84, ctx.currentTime);
+
+    // Procedural Stereo Concert Hall Impulse Response (1.55s warm air-damped hall)
+    const sampleRate = ctx.sampleRate || 44100;
+    const irLength = Math.floor(sampleRate * 1.55);
+    const irBuffer = ctx.createBuffer(2, irLength, sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const channelData = irBuffer.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < irLength; i++) {
+        const t = i / irLength;
+        const env = Math.pow(1 - t, 2.8);
+        const white = Math.random() * 2 - 1;
+        // Progressive high-frequency air absorption damping
+        lp = lp * 0.65 + white * 0.35;
+        channelData[i] = lp * env * 0.45;
+      }
+    }
+
+    const convolver = ctx.createConvolver();
+    convolver.buffer = irBuffer;
+
+    const wetGain = ctx.createGain();
+    wetGain.gain.setValueAtTime(0.22, ctx.currentTime);
+
+    inputGain.connect(lowShelf);
+    lowShelf.connect(highShelf);
+    highShelf.connect(dryGain);
+    dryGain.connect(limiter);
+
+    highShelf.connect(convolver);
+    convolver.connect(wetGain);
+    wetGain.connect(limiter);
+
+    limiter.connect(ctx.destination);
+    masterBusNode = inputGain;
+    return masterBusNode;
+  } catch {
+    return ctx.destination;
+  }
+}
 
 export function getAudioContext(): AudioContext | null {
   try {
@@ -30,6 +114,7 @@ export function getAudioContext(): AudioContext | null {
 export function resetAudioContextForTesting(): void {
   stopAllGlissando();
   audioCtx = null;
+  masterBusNode = null;
 }
 
 function createNoiseTransient(
@@ -109,7 +194,8 @@ export function playTone(
   glissandoStyle?: 'wavy' | 'straight',
   isMordent?: boolean,
   isTurn?: boolean,
-  isTenuto?: boolean
+  isTenuto?: boolean,
+  notehead?: NoteheadType
 ): void {
   try {
     const ctx = getAudioContext();
@@ -136,7 +222,37 @@ export function playTone(
     lastPitchByInstrument[inst] = { midi, time: now + totalDurationSec };
 
     const masterGain = ctx.createGain();
-    masterGain.connect(ctx.destination);
+    masterGain.connect(getMasterBus(ctx));
+
+    // Check if diamond harmonic on string instruments (violin, viola, cello)
+    const isStringInstrument = inst === 'violin' || inst === 'viola' || inst === 'cello';
+    if (notehead === 'diamond' && isStringInstrument) {
+      // Touch-4th harmonic = fundamental * 4 (2 octaves higher / 24 semitones)
+      const harmonicFreq = midiToFrequency(midi) * 4;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(harmonicFreq, now);
+
+      const hFilter = ctx.createBiquadFilter ? ctx.createBiquadFilter() : null;
+      if (hFilter) {
+        hFilter.type = 'bandpass';
+        hFilter.frequency.setValueAtTime(harmonicFreq, now);
+        hFilter.Q.setValueAtTime(4.0, now); // High Q formant filter
+        osc.connect(hFilter);
+        hFilter.connect(masterGain);
+      } else {
+        osc.connect(masterGain);
+      }
+
+      // Airy, flutey decay envelope
+      masterGain.gain.setValueAtTime(0.0001, now);
+      masterGain.gain.linearRampToValueAtTime(0.24 * vol, now + 0.025);
+      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+      osc.start(now);
+      osc.stop(now + durationSec + 0.05);
+      return;
+    }
 
     // Setup filter if supported
     const filter = ctx.createBiquadFilter ? ctx.createBiquadFilter() : null;
@@ -267,38 +383,41 @@ export function playTone(
 
       case 'violin': {
         if (filter) {
-          filter.type = 'bandpass';
+          filter.type = 'lowpass';
           filter.frequency.setValueAtTime(2500, now);
-          filter.Q.setValueAtTime(2.0, now);
+          filter.Q.setValueAtTime(0.9, now);
         }
 
-        // Secondary body formant filter (1200Hz)
+        // Connected wooden body resonance peaking filter (480Hz top-plate warmth)
+        let stringDest: AudioNode = dest;
         if (ctx.createBiquadFilter) {
           const bodyFilter = ctx.createBiquadFilter();
-          bodyFilter.type = 'bandpass';
-          bodyFilter.frequency.setValueAtTime(1200, now);
-          bodyFilter.Q.setValueAtTime(1.5, now);
+          bodyFilter.type = 'peaking';
+          bodyFilter.frequency.setValueAtTime(480, now);
+          bodyFilter.Q.setValueAtTime(1.2, now);
+          if (bodyFilter.gain?.setValueAtTime) bodyFilter.gain.setValueAtTime(3.0, now);
           bodyFilter.connect(dest);
+          stringDest = bodyFilter;
         }
 
-        // Bow friction attack transient (suppressed on seamless slurred legato continuation)
+        // Subtle bow rosin attack transient (suppressed on seamless slurred legato continuation)
         if (!isSlurContinuation) {
           createNoiseTransient(
             ctx,
-            Math.min(0.04, durationSec * 0.15),
+            Math.min(0.035, durationSec * 0.14),
             now,
-            0.09 * vol,
-            2500,
-            2.0,
-            dest
+            0.045 * vol,
+            2200,
+            1.6,
+            stringDest
           );
         }
 
-        // Primary bowed string sawtooth oscillator
+        // Primary bowed string sawtooth oscillator (attenuated for smooth acoustic blend)
         const osc = ctx.createOscillator();
         osc.type = 'sawtooth';
 
-        // Warm acoustic body resonance oscillator
+        // Warm acoustic body resonance fundamental oscillator
         const oscBody = ctx.createOscillator();
         oscBody.type = 'triangle';
 
@@ -327,24 +446,27 @@ export function playTone(
           }
         }
 
-        osc.connect(dest);
+        const gSaw = ctx.createGain();
+        gSaw.gain.setValueAtTime(0.36, now);
+        osc.connect(gSaw);
+        gSaw.connect(stringDest);
         oscillators.push(osc);
         toneOscillators.push({ osc, baseFreq: fundamentalFreq });
 
         const gBody = ctx.createGain();
-        gBody.gain.setValueAtTime(0.25, now);
+        gBody.gain.setValueAtTime(0.72, now);
         oscBody.connect(gBody);
-        gBody.connect(dest);
+        gBody.connect(stringDest);
         oscillators.push(oscBody);
         toneOscillators.push({ osc: oscBody, baseFreq: fundamentalFreq });
 
-        // Natural progressive vibrato: LFO onset delayed, swelling from 0 to 6.0 depth
+        // Natural progressive vibrato: LFO onset delayed, gentle musical depth
         const lfo = ctx.createOscillator();
         lfo.frequency.setValueAtTime(5.5, now);
         const lfoGain = ctx.createGain();
         const vibDelay = isSlurContinuation ? 0.02 : Math.min(0.2, durationSec * 0.3);
         lfoGain.gain.setValueAtTime(0, now);
-        lfoGain.gain.linearRampToValueAtTime(6.0, now + vibDelay);
+        lfoGain.gain.linearRampToValueAtTime(3.2, now + vibDelay);
         lfo.connect(lfoGain);
         lfoGain.connect(osc.frequency);
         lfoGain.connect(oscBody.frequency);
@@ -368,17 +490,18 @@ export function playTone(
 
       case 'viola': {
         if (filter) {
-          filter.type = 'bandpass';
+          filter.type = 'lowpass';
           filter.frequency.setValueAtTime(1200, now);
-          filter.Q.setValueAtTime(1.5, now);
+          filter.Q.setValueAtTime(0.9, now);
         }
 
-        // Secondary body formant filter (900Hz)
+        // Secondary warm body resonance filter (360Hz)
         if (ctx.createBiquadFilter) {
           const bodyFilter = ctx.createBiquadFilter();
-          bodyFilter.type = 'bandpass';
-          bodyFilter.frequency.setValueAtTime(900, now);
-          bodyFilter.Q.setValueAtTime(1.5, now);
+          bodyFilter.type = 'peaking';
+          bodyFilter.frequency.setValueAtTime(360, now);
+          bodyFilter.Q.setValueAtTime(1.2, now);
+          if (bodyFilter.gain?.setValueAtTime) bodyFilter.gain.setValueAtTime(3.0, now);
           bodyFilter.connect(dest);
         }
 
@@ -466,17 +589,18 @@ export function playTone(
 
       case 'cello': {
         if (filter) {
-          filter.type = 'bandpass';
+          filter.type = 'lowpass';
           filter.frequency.setValueAtTime(700, now);
           filter.Q.setValueAtTime(1.8, now);
         }
 
-        // Secondary body formant filter (600Hz)
+        // Secondary warm cello body resonance filter (220Hz)
         if (ctx.createBiquadFilter) {
           const bodyFilter = ctx.createBiquadFilter();
-          bodyFilter.type = 'bandpass';
-          bodyFilter.frequency.setValueAtTime(600, now);
-          bodyFilter.Q.setValueAtTime(1.5, now);
+          bodyFilter.type = 'peaking';
+          bodyFilter.frequency.setValueAtTime(220, now);
+          bodyFilter.Q.setValueAtTime(1.2, now);
+          if (bodyFilter.gain?.setValueAtTime) bodyFilter.gain.setValueAtTime(3.5, now);
           bodyFilter.connect(dest);
         }
 
@@ -968,6 +1092,349 @@ export function playTone(
         break;
       }
 
+      case 'drum-kit':
+      case 'percussion': {
+        // Percussive Arts Society (PAS) Drum Kit Synthesis Engine:
+        // Connect directly to masterGain to bypass any default lowpass filters
+        const drumDest: AudioNode = masterGain;
+
+        // In PAS notation on percussion clef (and treble clef equivalent):
+        // - Kick (Bass drum): D4 (offset -5, MIDI 62) or GM 35/36 (midi <= 50) with standard notehead
+        // - Snare: B4 (offset 0, MIDI 71) or GM 38/40 with standard notehead
+        // - Side stick / Cross stick: C5 (offset 1, MIDI 72, 'x') or GM 37
+        // - Closed Hi-Hat: G5 (offset 5, MIDI 79, 'x') or GM 42
+        // - Pedal Hi-Hat: D4 (offset -5, MIDI 62, 'x') or GM 44
+        // - Open Hi-Hat: G5 (offset 5, MIDI 79, 'x') or GM 46
+        // - Ride Cymbal: F5 (offset 4, MIDI 77, 'x') or GM 51/53
+        // - Crash Cymbal: A5 (offset 6, MIDI 81, 'x') or GM 49/52/55/57
+        // - High Tom: E5 (offset 3, MIDI 76) or GM 48/50
+        // - Mid Tom: A4 (offset -1, MIDI 69) or GM 45/47
+        // - Low / Floor Tom: F4 (offset -3, MIDI 65) or GM 41/43
+
+        const isX = notehead === 'x';
+        const isCircleX = notehead === 'circle-x';
+        const isDiamond = notehead === 'diamond';
+        const isTriangle = notehead === 'triangle';
+        const isSpecialPerc = isX || isCircleX || isDiamond || isTriangle;
+
+        const isPedalHat = isX && (midi === 62 || midi === 44);
+        const isOpenHiHat = (isCircleX && midi < 80) || (isX && (midi === 78 || midi === 79 || midi === 46) && durationSec >= 0.25);
+        const isSideStick = isX && (midi === 71 || midi === 72 || midi === 37);
+        const isRideCymbal = isX && (midi === 77 || midi === 51 || midi === 53);
+        const isRideBell = isDiamond;
+        const isCrashCymbal = (isCircleX && midi >= 80) || (isX && (midi >= 80 || midi === 49 || midi === 52 || midi === 55 || midi === 57));
+
+        // Standard notehead pitched drums
+        const isKick = !isSpecialPerc && (midi <= 50 || midi === 62 || midi === 35 || midi === 36);
+        const isSnare = !isSpecialPerc && ((midi >= 58 && midi <= 61) || midi === 71 || midi === 72 || midi === 38 || midi === 40);
+        const isTom = !isSpecialPerc && (
+          midi === 76 || midi === 69 || midi === 65 ||
+          (midi >= 63 && midi <= 70) || (midi >= 41 && midi <= 48)
+        );
+
+        if (isTriangle) {
+          // Auxiliary percussion via Triangle notehead:
+          // High (>=77): Triangle ring; Mid-high (72-76): Cowbell; Mid (66-71): Woodblock; Low (<66): Tambourine
+          if (midi >= 77) {
+            // Concert Triangle: sparkling inharmonic metallic partials
+            [2600, 3920, 5480].forEach((freq, idx) => {
+              const tOsc = ctx.createOscillator();
+              tOsc.type = 'sine';
+              tOsc.frequency.setValueAtTime(freq, now);
+              const tGain = ctx.createGain();
+              tGain.gain.setValueAtTime((idx === 0 ? 0.16 : 0.08) * vol, now);
+              tGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.45, durationSec));
+              tOsc.connect(tGain);
+              tGain.connect(drumDest);
+              oscillators.push(tOsc);
+            });
+            masterGain.gain.setValueAtTime(0.28 * vol, now);
+            masterGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.5, durationSec));
+          } else if (midi >= 72) {
+            // Cowbell: classic dual-square 560Hz + 845Hz resonant knock
+            [560, 845].forEach((freq) => {
+              const cOsc = ctx.createOscillator();
+              cOsc.type = 'square';
+              cOsc.frequency.setValueAtTime(freq, now);
+              const cGain = ctx.createGain();
+              cGain.gain.setValueAtTime(0.14 * vol, now);
+              cGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+              cOsc.connect(cGain);
+              cGain.connect(drumDest);
+              oscillators.push(cOsc);
+            });
+            masterGain.gain.setValueAtTime(0.30 * vol, now);
+            masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+          } else if (midi >= 66) {
+            // Woodblock: crisp resonant wooden pitch burst
+            const wOsc = ctx.createOscillator();
+            wOsc.type = 'sine';
+            wOsc.frequency.setValueAtTime(880, now);
+            wOsc.frequency.exponentialRampToValueAtTime(620, now + 0.035);
+            wOsc.connect(drumDest);
+            oscillators.push(wOsc);
+            createNoiseTransient(ctx, 0.02, now, 0.18 * vol, 1800, 2.5, drumDest);
+            masterGain.gain.setValueAtTime(0.32 * vol, now);
+            masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+          } else {
+            // Tambourine: shimmering metallic jingle burst
+            createNoiseTransient(ctx, 0.16, now, 0.28 * vol, 6500, 1.4, drumDest);
+            masterGain.gain.setValueAtTime(0.26 * vol, now);
+            masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+          }
+        } else if (isRideBell) {
+          // Ride Bell (diamond notehead): bright metallic bell ping
+          [1120, 2460, 3890].forEach((freq, idx) => {
+            const bOsc = ctx.createOscillator();
+            bOsc.type = 'sine';
+            bOsc.frequency.setValueAtTime(freq, now);
+            const bGain = ctx.createGain();
+            bGain.gain.setValueAtTime((idx === 0 ? 0.18 : 0.09) * vol, now);
+            bGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+            bOsc.connect(bGain);
+            bGain.connect(drumDest);
+            oscillators.push(bOsc);
+          });
+          createNoiseTransient(ctx, 0.02, now, 0.16 * vol, 4800, 1.8, drumDest);
+          masterGain.gain.setValueAtTime(0.30 * vol, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+        } else if (isKick) {
+          // Kick: Exponential frequency sweep (160Hz -> 38Hz) + click impulse
+          createNoiseTransient(ctx, 0.012, now, 0.22 * vol, 1000, 2.0, drumDest);
+          const kickOsc = ctx.createOscillator();
+          kickOsc.type = 'sine';
+          kickOsc.frequency.setValueAtTime(160, now);
+          kickOsc.frequency.exponentialRampToValueAtTime(38, now + Math.min(0.12, durationSec * 0.6));
+          kickOsc.connect(drumDest);
+          oscillators.push(kickOsc);
+
+          masterGain.gain.setValueAtTime(0.40 * vol, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.min(0.28, durationSec));
+        } else if (isSideStick) {
+          // Side Stick (Cross-Stick): Wood rim knock transient (800Hz resonant burst)
+          const stickOsc = ctx.createOscillator();
+          stickOsc.type = 'triangle';
+          stickOsc.frequency.setValueAtTime(800, now);
+          stickOsc.frequency.exponentialRampToValueAtTime(300, now + 0.025);
+          stickOsc.connect(drumDest);
+          oscillators.push(stickOsc);
+
+          createNoiseTransient(ctx, 0.035, now, 0.32 * vol, 2200, 2.5, drumDest);
+
+          masterGain.gain.setValueAtTime(0.35 * vol, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+        } else if (isSnare) {
+          // Snare: Dual layer: 180Hz membrane resonance + bandpassed noise (1kHz - 7kHz) for snare wire snap
+          const snareOsc = ctx.createOscillator();
+          snareOsc.type = 'triangle';
+          snareOsc.frequency.setValueAtTime(180, now);
+          snareOsc.frequency.exponentialRampToValueAtTime(80, now + 0.07);
+          snareOsc.connect(drumDest);
+          oscillators.push(snareOsc);
+
+          // Snare wire snap (bandpassed white noise 3500Hz)
+          createNoiseTransient(ctx, 0.18, now, 0.32 * vol, 3500, 1.2, drumDest);
+
+          masterGain.gain.setValueAtTime(0.35 * vol, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.min(0.22, durationSec));
+        } else if (isTom) {
+          // Toms: Resonant frequency-dropped sine waves tuned to 90Hz (Floor), 130Hz (Mid), 175Hz (High)
+          const tomPitch = (midi <= 65 || (midi >= 41 && midi <= 44))
+            ? 90
+            : (midi >= 45 && midi <= 47) || (midi >= 66 && midi <= 68)
+            ? 130
+            : 175;
+          const tomOsc = ctx.createOscillator();
+          tomOsc.type = 'sine';
+          tomOsc.frequency.setValueAtTime(tomPitch * 1.35, now);
+          tomOsc.frequency.exponentialRampToValueAtTime(tomPitch, now + 0.08);
+          tomOsc.connect(drumDest);
+          oscillators.push(tomOsc);
+
+          createNoiseTransient(ctx, 0.015, now, 0.10 * vol, 400, 1.5, drumDest);
+
+          masterGain.gain.setValueAtTime(0.32 * vol, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.min(0.32, durationSec));
+        } else if (isCrashCymbal || isRideCymbal || isOpenHiHat) {
+          // Crash / Ride / Open Hi-Hat: Metallic cluster + highpass noise with shimmering decay
+          const isCrash = isCrashCymbal || (!isRideCymbal && !isOpenHiHat);
+          const cymbalDur = isCrash
+            ? Math.min(1.8, Math.max(0.6, durationSec * 2.5))
+            : isRideCymbal
+            ? Math.min(1.0, Math.max(0.4, durationSec * 1.5))
+            : Math.min(0.5, Math.max(0.25, durationSec));
+          createNoiseTransient(ctx, cymbalDur, now, 0.26 * vol, isRideCymbal ? 5500 : 7000, 0.8, drumDest);
+
+          // Inharmonic metallic square-wave cluster
+          const metallicPitches = isRideCymbal ? [620, 830, 1240, 1550] : [587, 845, 1175, 1680];
+          metallicPitches.forEach((freq) => {
+            const mOsc = ctx.createOscillator();
+            mOsc.type = 'square';
+            mOsc.frequency.setValueAtTime(freq, now);
+            const mGain = ctx.createGain();
+            mGain.gain.setValueAtTime(0.04 * vol, now);
+            mGain.gain.exponentialRampToValueAtTime(0.0001, now + cymbalDur);
+            mOsc.connect(mGain);
+            mGain.connect(drumDest);
+            oscillators.push(mOsc);
+          });
+
+          masterGain.gain.setValueAtTime(0.28 * vol, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + cymbalDur);
+        } else {
+          // Closed Hi-Hat / Pedal Hi-Hat: Metallic cluster + highpass with steep 45ms decay
+          const hatDur = isPedalHat ? 0.055 : 0.045;
+          createNoiseTransient(ctx, hatDur, now, 0.24 * vol, 7500, 1.5, drumDest);
+
+          [800, 1200, 1750].forEach((freq) => {
+            const hOsc = ctx.createOscillator();
+            hOsc.type = 'square';
+            hOsc.frequency.setValueAtTime(freq, now);
+            const hGain = ctx.createGain();
+            hGain.gain.setValueAtTime(0.035 * vol, now);
+            hGain.gain.exponentialRampToValueAtTime(0.0001, now + hatDur);
+            hOsc.connect(hGain);
+            hGain.connect(drumDest);
+            oscillators.push(hOsc);
+          });
+
+          masterGain.gain.setValueAtTime(0.24 * vol, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.0001, now + hatDur);
+        }
+        break;
+      }
+
+      case 'timpani': {
+        // Concert Timpani: resonant kettle membrane (fundamental + 1.50x + 1.98x modes) + felt mallet impact
+        if (filter) {
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(650, now);
+          filter.Q.setValueAtTime(1.1, now);
+        }
+        createNoiseTransient(ctx, 0.025, now, 0.18 * vol, 320, 1.5, dest);
+        const kettleModes: [number, number][] = [
+          [1.0, 0.85],
+          [1.5, 0.28],
+          [1.98, 0.14],
+        ];
+        kettleModes.forEach(([ratio, gainAmt]) => {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          const freq = fundamentalFreq * ratio;
+          osc.frequency.setValueAtTime(freq * 1.04, now);
+          if (osc.frequency.exponentialRampToValueAtTime) {
+            osc.frequency.exponentialRampToValueAtTime(freq, now + 0.055);
+          }
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(gainAmt, now);
+          osc.connect(g);
+          g.connect(dest);
+          oscillators.push(osc);
+          toneOscillators.push({ osc, baseFreq: freq });
+        });
+        const timpDur = Math.max(0.45, durationSec * 1.3);
+        masterGain.gain.setValueAtTime(0.0001, now);
+        masterGain.gain.linearRampToValueAtTime(0.38 * vol, now + 0.008);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, now + timpDur);
+        break;
+      }
+
+      case 'xylophone': {
+        // Xylophone / Marimba: warm woody bar fundamental + 3rd harmonic overtone + crisp mallet click
+        if (filter) {
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(3400, now);
+          filter.Q.setValueAtTime(0.8, now);
+        }
+        createNoiseTransient(ctx, 0.008, now, 0.14 * vol, 2400, 1.8, dest);
+        const osc1 = ctx.createOscillator();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(fundamentalFreq, now);
+        osc1.connect(dest);
+        oscillators.push(osc1);
+        toneOscillators.push({ osc: osc1, baseFreq: fundamentalFreq });
+
+        const osc3 = ctx.createOscillator();
+        osc3.type = 'sine';
+        osc3.frequency.setValueAtTime(fundamentalFreq * 3, now);
+        const g3 = ctx.createGain();
+        g3.gain.setValueAtTime(0.26, now);
+        g3.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+        osc3.connect(g3);
+        g3.connect(dest);
+        oscillators.push(osc3);
+        toneOscillators.push({ osc: osc3, baseFreq: fundamentalFreq * 3 });
+
+        const xyloDur = Math.min(0.45, Math.max(0.18, durationSec));
+        masterGain.gain.setValueAtTime(0.0001, now);
+        masterGain.gain.linearRampToValueAtTime(0.32 * vol, now + 0.004);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, now + xyloDur);
+        break;
+      }
+
+      case 'vibraphone': {
+        // Vibraphone: warm metallic bar fundamental + 4th harmonic shimmer + 5.2Hz motor tremolo
+        if (filter) {
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(4200, now);
+        }
+        createNoiseTransient(ctx, 0.01, now, 0.06 * vol, 1600, 1.2, dest);
+        const osc1 = ctx.createOscillator();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(fundamentalFreq, now);
+        osc1.connect(dest);
+        oscillators.push(osc1);
+        toneOscillators.push({ osc: osc1, baseFreq: fundamentalFreq });
+
+        const osc4 = ctx.createOscillator();
+        osc4.type = 'sine';
+        osc4.frequency.setValueAtTime(fundamentalFreq * 4, now);
+        const g4 = ctx.createGain();
+        g4.gain.setValueAtTime(0.14, now);
+        g4.gain.exponentialRampToValueAtTime(0.0001, now + Math.min(0.4, durationSec));
+        osc4.connect(g4);
+        g4.connect(dest);
+        oscillators.push(osc4);
+        toneOscillators.push({ osc: osc4, baseFreq: fundamentalFreq * 4 });
+
+        const vibeDur = Math.max(0.65, durationSec * 1.4);
+        masterGain.gain.setValueAtTime(0.0001, now);
+        masterGain.gain.linearRampToValueAtTime(0.28 * vol, now + 0.008);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, now + vibeDur);
+        break;
+      }
+
+      case 'glockenspiel': {
+        // Glockenspiel: bright steel bell fundamental + 2.76x & 5.40x metallic overtones
+        if (filter) {
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(7500, now);
+        }
+        createNoiseTransient(ctx, 0.006, now, 0.10 * vol, 5000, 1.5, dest);
+        const bellModes: [number, number, number][] = [
+          [1.0, 0.85, Math.max(0.7, durationSec * 1.5)],
+          [2.76, 0.25, 0.35],
+          [5.4, 0.10, 0.18],
+        ];
+        bellModes.forEach(([ratio, amp, decaySec]) => {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          const freq = fundamentalFreq * ratio;
+          osc.frequency.setValueAtTime(freq, now);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(amp, now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + decaySec);
+          osc.connect(g);
+          g.connect(dest);
+          oscillators.push(osc);
+          toneOscillators.push({ osc, baseFreq: freq });
+        });
+        masterGain.gain.setValueAtTime(0.0001, now);
+        masterGain.gain.linearRampToValueAtTime(0.24 * vol, now + 0.003);
+        masterGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.75, durationSec * 1.5));
+        break;
+      }
+
       case 'piano':
       default: {
         if (filter) {
@@ -1153,9 +1620,25 @@ export function playPitchAudition(
   instrument?: InstrumentType | string,
   durationSec: number = 0.3,
   volume: number = 1.0,
-  semitoneShift: number = 0
+  semitoneShift: number = 0,
+  notehead?: NoteheadType
 ): void {
   const midi = diatonicOffsetToMidi(diatonicOffset, clef, accidental, keyAccidentalsCount) + semitoneShift;
-  playTone(midi, durationSec, instrument, volume);
+  playTone(
+    midi,
+    durationSec,
+    instrument,
+    volume,
+    false,
+    false,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    false,
+    false,
+    notehead
+  );
 }
 

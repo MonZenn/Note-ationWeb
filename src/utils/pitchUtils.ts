@@ -21,6 +21,7 @@ const CLEF_CENTER_INFO: Record<ClefType, { baseDiatonic: number, baseOctave: num
   bass:   { baseDiatonic: 1, baseOctave: 3, baseMidi: 50, step: 'D' }, // D3
   alto:   { baseDiatonic: 0, baseOctave: 4, baseMidi: 60, step: 'C' }, // C4
   tenor:  { baseDiatonic: 5, baseOctave: 3, baseMidi: 57, step: 'A' }, // A3
+  percussion: { baseDiatonic: 6, baseOctave: 4, baseMidi: 71, step: 'B' }, // B4 center (PAS line 3)
 };
 
 export function getClefCenterPitch(clef: ClefType): { step: string, octave: number, midi: number } {

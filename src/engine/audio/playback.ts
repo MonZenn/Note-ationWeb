@@ -1,4 +1,4 @@
-import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement } from '../../types/score';
+import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType } from '../../types/score';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
 import { parseChordToMidi } from '../../utils/chordUtils';
 import { playTone, stopAllGlissando } from './synth';
@@ -156,6 +156,8 @@ export interface PlaybackEvent {
   isTenuto?: boolean;
   isMordent?: boolean;
   isTurn?: boolean;
+  notehead?: NoteheadType;
+  pitchNoteheads?: (NoteheadType | undefined)[];
 }
 
 export function computeQuarterDurationSec(tempo: TempoElement): number {
@@ -959,10 +961,34 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
         glissandoStyle = sn.noteElem.glissando.style || 'wavy';
       }
 
+      // Resolve per-pitch noteheads & detect artificial string harmonics (stopped base + diamond touch-4th/5th above)
+      let resolvedMidiPitches = sn.midiPitches;
+      let resolvedNotehead: NoteheadType | undefined = sn.noteElem.notehead;
+      const rawPitchHeads = sn.noteElem.pitches.map((p) => p.notehead ?? sn.noteElem.notehead);
+      const hasPerPitchHeads = sn.noteElem.pitches.some((p) => p.notehead !== undefined);
+      let resolvedPitchNoteheads: (NoteheadType | undefined)[] | undefined = hasPerPitchHeads ? rawPitchHeads : undefined;
+
+      const isStringInst = sn.instrument === 'violin' || sn.instrument === 'viola' || sn.instrument === 'cello';
+      if (isStringInst && sn.midiPitches.length === 2 && rawPitchHeads.length === 2) {
+        const lowHead = rawPitchHeads[0] || 'standard';
+        const highHead = rawPitchHeads[1] || 'standard';
+        if (lowHead === 'standard' && highHead === 'diamond') {
+          const baseMidi = sn.midiPitches[0];
+          const interval = sn.midiPitches[1] - baseMidi;
+          // Touch-4th (+5) -> +24 semitones (synth multiplies diamond by 4x = +24);
+          // Touch-5th (+7) -> +19 semitones (pass baseMidi - 5 so 4x = baseMidi + 19);
+          // Touch-3rd (+4) -> +28 semitones (pass baseMidi + 4 so 4x = baseMidi + 28)
+          const synthBaseMidi = interval === 7 ? baseMidi - 5 : interval === 4 ? baseMidi + 4 : baseMidi;
+          resolvedMidiPitches = [synthBaseMidi];
+          resolvedNotehead = 'diamond';
+          resolvedPitchNoteheads = ['diamond'];
+        }
+      }
+
       events.push({
         staffIndex,
         elementIndex: sn.elementIndex,
-        midiPitches: sn.midiPitches,
+        midiPitches: resolvedMidiPitches,
         startTimeSec: sn.startTimeSec,
         durationSec: sn.durationSec,
         instrument: sn.instrument,
@@ -974,6 +1000,8 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
         ...(sn.isMordent ? { isMordent: true } : {}),
         ...(sn.isTurn ? { isTurn: true } : {}),
         ...(sn.isTenuto ? { isTenuto: true } : {}),
+        ...(resolvedNotehead ? { notehead: resolvedNotehead } : {}),
+        ...(resolvedPitchNoteheads ? { pitchNoteheads: resolvedPitchNoteheads } : {}),
         ...(glissandoTargetMidi !== undefined ? { glissandoTargetMidi, glissandoStyle } : {}),
         measureIndex: sn.measureIndex,
         prevMidiPitches: sn.prevMidiPitches,
@@ -1066,13 +1094,15 @@ export class ScorePlaybackScheduler {
       const timeout = setTimeout(() => {
         if (!this.isRunning) return;
         if (!evt.isTiedContinuation) {
-          evt.midiPitches.forEach(pitch => {
+          evt.midiPitches.forEach((pitch, pIdx) => {
+            const effNotehead = evt.pitchNoteheads?.[pIdx] ?? evt.notehead;
             if (
               evt.glissandoTargetMidi !== undefined ||
               evt.glissandoStyle !== undefined ||
               evt.isMordent !== undefined ||
               evt.isTurn !== undefined ||
-              evt.isTenuto !== undefined
+              evt.isTenuto !== undefined ||
+              effNotehead !== undefined
             ) {
               const prevMidi = evt.prevMidiPitches && evt.prevMidiPitches.length > 0 ? evt.prevMidiPitches[0] : undefined;
               playTone(
@@ -1088,7 +1118,8 @@ export class ScorePlaybackScheduler {
                 evt.glissandoStyle,
                 evt.isMordent,
                 evt.isTurn,
-                evt.isTenuto
+                evt.isTenuto,
+                effNotehead
               );
             } else {
               playTone(

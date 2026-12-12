@@ -22,7 +22,7 @@ const SHORTCUTS: ShortcutItem[] = [
   { key: ';', desc: 'Toggle tie out on note', category: 'Entry & Rhythms' },
   { key: 'Tab', desc: 'Insert single bar line', category: 'Entry & Rhythms' },
 
-  { key: 'Shift + 3', desc: 'Toggle triplet (3 in space of 2 notes) on selection or note', category: 'Entry & Rhythms' },
+  { key: 'Shift + 3', desc: 'Toggle triplet (3:2) on selection or note (Use N:M palette for Quintuplets/Sextuplets/Septuplets)', category: 'Entry & Rhythms' },
 
   // Pitches & Signatures
   { key: '↑ / ↓', desc: 'Shift cursor pitch up / down diatonically', category: 'Pitches & Clefs' },
@@ -31,10 +31,12 @@ const SHORTCUTS: ShortcutItem[] = [
   { key: 'Shift + T', desc: 'Open Time Signature dialog (Common, Cut, Custom X/Y)', category: 'Pitches & Clefs' },
   { key: 'Alt + T', desc: 'Open Tempo & Metronome dialog', category: 'Pitches & Clefs' },
   { key: 'T', desc: 'Open Text / Performance note dialog', category: 'Pitches & Clefs' },
+  { key: 'L', desc: 'Inline Lyrics entry below notehead (Space to advance, - for hyphen)', category: 'Pitches & Clefs' },
   { key: 'Ctrl + K', desc: 'Insert Chord symbol above staff', category: 'Pitches & Clefs' },
   { key: 'Ctrl + M', desc: 'Insert Song Part section badge', category: 'Pitches & Clefs' },
 
   // Expressions & Phrasing
+  { key: 'Shift + X', desc: 'Cycle notehead type (Standard / Diamond / X / Chant)', category: 'Expressions & Phrasing' },
   { key: 'X / Shift + E', desc: 'Open Unified Expressions & Ornaments picker', category: 'Expressions & Phrasing' },
   { key: ',', desc: 'Toggle staccato articulation dot on note or selection', category: 'Expressions & Phrasing' },
   { key: '_', desc: 'Toggle tenuto articulation line', category: 'Expressions & Phrasing' },

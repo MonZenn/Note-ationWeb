@@ -1,9 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Score, TextElement, TempoElement, KeySignatureElement, ClefElement, Staff } from '../../types/score';
+import { Score, TextElement, TempoElement, KeySignatureElement, ClefElement, Staff, ActiveLyricInput } from '../../types/score';
 import { StaffSvg } from './StaffSvg';
 import { computeSynchronizedScoreLayout } from '../../engine/layout/ribbon';
 import { computeScoreMeasureNumbers } from '../../engine/layout/geometry';
 import { Pencil, Check } from 'lucide-react';
+import { LyricAdvanceType } from './InlineLyricInput';
+import { RecognizedInkAction } from '../../engine/ink/musicInkRecognizer';
 
 interface Props {
   score: Score;
@@ -21,6 +23,16 @@ interface Props {
   onUpdateStaff?: (index: number, updates: Partial<Staff>) => void;
   isPlaying?: boolean;
   playbackCursor?: { staffIndex: number; elementIndex: number } | null;
+  activeLyricInput?: ActiveLyricInput | null;
+  onCommitLyric?: (text: string, options: { trailingHyphen?: boolean; advance: LyricAdvanceType }) => void;
+  onCancelLyric?: () => void;
+  onLyricDoubleClick?: (staffIndex: number, noteId: string, verseIndex: number) => void;
+  activeNotehead?: import('../../types/score').NoteheadType;
+  staffScale?: number;
+  drawMode?: boolean;
+  stylusOnly?: boolean;
+  onInkRecognized?: (staffIndex: number, action: RecognizedInkAction) => void;
+  onInkUnrecognized?: () => void;
 }
 
 export const RibbonCanvas: React.FC<Props> = ({
@@ -39,6 +51,16 @@ export const RibbonCanvas: React.FC<Props> = ({
   onUpdateStaff,
   isPlaying = false,
   playbackCursor = null,
+  activeLyricInput,
+  onCommitLyric,
+  onCancelLyric,
+  onLyricDoubleClick,
+  activeNotehead,
+  staffScale = 1.0,
+  drawMode = false,
+  stylusOnly = false,
+  onInkRecognized,
+  onInkUnrecognized,
 }) => {
   const [editingStaffIndex, setEditingStaffIndex] = useState<number | null>(null);
   const [editNameValue, setEditNameValue] = useState<string>('');
@@ -248,7 +270,8 @@ export const RibbonCanvas: React.FC<Props> = ({
               <StaffSvg
                 staff={staff}
                 isActive={idx === activeStaffIndex}
-                centerY={50}
+                centerY={Math.round(50 * staffScale)}
+                scale={staffScale}
                 width={canvasWidth}
                 cursorIndex={idx === activeStaffIndex ? cursorIndex : 0}
                 pitchOffset={pitchOffset}
@@ -266,6 +289,18 @@ export const RibbonCanvas: React.FC<Props> = ({
                 onKeyClick={(el) => onKeyClick?.(el, idx)}
                 onClefClick={(el) => onClefClick?.(el, idx)}
                 autoBeaming={score.info.autoBeaming === true}
+                activeLyricInput={idx === activeStaffIndex ? activeLyricInput : null}
+                onCommitLyric={onCommitLyric}
+                onCancelLyric={onCancelLyric}
+                onLyricDoubleClick={(noteId, verseIndex) => onLyricDoubleClick?.(idx, noteId, verseIndex)}
+                activeNotehead={idx === activeStaffIndex ? activeNotehead : undefined}
+                drawMode={drawMode}
+                stylusOnly={stylusOnly}
+                onInkRecognized={(action) => {
+                  onSelectStaff(idx);
+                  onInkRecognized?.(idx, action);
+                }}
+                onInkUnrecognized={onInkUnrecognized}
               />
             </div>
           ))}

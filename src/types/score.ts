@@ -1,12 +1,22 @@
-export type ClefType = 'treble' | 'bass' | 'alto' | 'tenor';
+export type ClefType = 'treble' | 'bass' | 'alto' | 'tenor' | 'percussion';
 export type DurationValue = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256;
 export type AccidentalType = 'natural' | 'flat' | 'sharp' | 'double-sharp' | 'double-flat';
 export type BarType = 'single' | 'double' | 'final' | 'repeat-start' | 'repeat-end' | 'repeat-both';
-export type StemDirection = 'auto' | 'up' | 'down';
+export type StemDirection = 'auto' | 'up' | 'down' | 'none';
+export type NoteheadType =
+  | 'standard'
+  | 'diamond'
+  | 'x'
+  | 'circle-x'
+  | 'triangle'
+  | 'slash'
+  | 'square'
+  | 'chant';
 
 export interface PitchItem {
   diatonicOffset: number; // 0 = Center staff line
   accidental?: AccidentalType;
+  notehead?: NoteheadType;
 }
 
 export type SlurDirection = 'auto' | 'above' | 'below';
@@ -46,10 +56,16 @@ export function isOrnament(expr: NoteArticulation | NoteOrnament): expr is NoteO
   return expr === 'trill' || expr === 'mordent' || expr === 'turn';
 }
 
+export type TupletDisplayMode = 'number' | 'ratio' | 'ratio-note';
+export type TupletPlacement = 'auto' | 'above' | 'below';
+
 export interface TupletConfig {
-  actual: number; // e.g., 3 (for triplet)
-  normal: number; // e.g., 2 (in the time of 2)
+  actual: number; // e.g., 3, 5, 6, 7, etc. (N notes)
+  normal: number; // e.g., 2, 4, etc. (in the time of M notes)
   bracket?: boolean;
+  displayMode?: TupletDisplayMode;
+  placement?: TupletPlacement;
+  groupId?: string;
 }
 
 export interface NoteElement {
@@ -59,6 +75,7 @@ export interface NoteElement {
   dots: number;
   pitches: PitchItem[];
   stemDirection: StemDirection;
+  notehead?: NoteheadType;
   beam?: BeamMode;
   beamGroupId?: string;
   tuplet?: TupletConfig;
@@ -76,9 +93,15 @@ export interface NoteElement {
   marcato?: boolean;
   staccatissimo?: boolean;
   fermata?: boolean;
-  // Melodic Ornaments
   ornament?: NoteOrnament;
   lyric?: string;
+  lyrics?: { [verseIndex: number]: string };
+}
+
+export interface ActiveLyricInput {
+  staffIndex: number;
+  noteId: string;
+  verseIndex: number;
 }
 
 export type HairpinType = 'crescendo' | 'decrescendo' | 'cresc' | 'decresc';
@@ -228,7 +251,13 @@ export type InstrumentType =
   | 'pipe-organ'
   | 'bagpipe'
   | 'trumpet'
-  | 'tuba';
+  | 'tuba'
+  | 'drum-kit'
+  | 'percussion'
+  | 'timpani'
+  | 'xylophone'
+  | 'vibraphone'
+  | 'glockenspiel';
 
 export interface LyricPart {
   id: string;
@@ -236,14 +265,18 @@ export interface LyricPart {
   layers: string[];
 }
 
+export type LyricPlacement = 'above' | 'below';
+
 export interface Staff {
   id: string;
   name: string;
   initialClef: ClefType;
+  linesCount?: number;
   elements: MusicElement[];
   lyrics: string[];
   verses?: string[][];
   lyricParts?: LyricPart[];
+  lyricPlacement?: LyricPlacement;
   muted: boolean;
   volume: number;
   instrument?: InstrumentType;
@@ -283,10 +316,14 @@ export interface ScoreFontsConfig {
   staffLabels: FontSetting;
 }
 
+export type HeaderCompactness = 'compact' | 'standard' | 'spacious';
+
 export interface PageSetupConfig {
   staffScale: number;
   staffSpacing: number;
   systemSpacing: number;
+  headerSpacing?: number;
+  headerCompactness?: HeaderCompactness;
   pageWidthMm?: number;
   pageHeightMm?: number;
   margins: {

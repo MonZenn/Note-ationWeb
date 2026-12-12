@@ -6,6 +6,7 @@ export const MUSIC_GLYPHS = {
     'M 1 -19.5 L 8.5 -19.5 L 8.5 -18 L 5.5 -18 L 5.5 18 L 8.5 18 L 8.5 19.5 L 1 19.5 L 1 18 L 2.8 18 L 2.8 -18 L 1 -18 Z ' +
     'M 7.2 -18 L 8.5 -18 L 8.5 18 L 7.2 18 Z ' +
     'M 8.5 -18.5 C 13 -19 18 -17.5 21 -14 C 23.5 -11 23.5 -6 21 -3 C 18.5 -0.8 16 -0.3 14.5 0 C 16 0.3 18.5 0.8 21 3 C 23.5 6 23.5 11 21 14 C 18 17.5 13 19 8.5 18.5 L 8.5 16 C 12 16.5 15.5 15 17.5 12.5 C 19 10 18.8 6.5 17 4 C 15 1.8 12.8 1 11.5 0 C 12.8 -1 15 -1.8 17 -4 C 18.8 -6.5 19 -10 17.5 -12.5 C 15.5 -15 12 -16.5 8.5 -16 Z',
+  percussionClef: 'M 7 10 L 11 10 L 11 30 L 7 30 Z M 15 10 L 19 10 L 19 30 L 15 30 Z',
   sharp: 'M 3 2 L 3 22 M 7 0 L 7 20 M 1 7 L 9 5 M 1 15 L 9 13',
   flat: 'M 3 0 L 3 18 C 3 18 4 14 7 14 C 10 14 11 17 11 19 C 11 22 8 24 3 21',
   natural: 'M 3 0 L 3 16 M 7 4 L 7 20 M 3 6 L 7 4 M 3 16 L 7 14',
@@ -46,6 +47,18 @@ export const MUSIC_GLYPHS = {
   trill: 'M 1 -4 L 7 -4 M 4 -7 L 4 1 C 4 3 6 3 7 2 M 8 -3 L 8 2 M 8 -1 C 9 -4 13 -4 13 -2',
   mordent: 'M 1 0 C 2.5 -4 4 -4 5.5 0 C 7 4 8.5 4 10 0 C 11.5 -4 12.5 -4 13.5 0 M 7 -5 L 7 5',
   turn: 'M 2 2 C 2 -4 6 -4 7 0 C 8 4 12 4 12 -2',
+  // Alternative Noteheads (SMuFL compliant scaled for centered pitch)
+  noteheadDiamondBlack: 'M 0 -4.5 L 6.5 0 L 0 4.5 L -6.5 0 Z',
+  noteheadDiamondHalf: 'M 0 -4.5 L 6.5 0 L 0 4.5 L -6.5 0 Z',
+  noteheadXBlack: 'M -4.5 -4.5 L 4.5 4.5 M 4.5 -4.5 L -4.5 4.5',
+  noteheadXHalf: 'M -4.5 -4.5 L 4.5 4.5 M 4.5 -4.5 L -4.5 4.5',
+  noteheadCircleX: 'M -4 -4 L 4 4 M 4 -4 L -4 4',
+  noteheadTriangle: 'M 0 -5 L 5.8 4.2 L -5.8 4.2 Z',
+  noteheadSlash: 'M -5.5 4.5 L 1.5 -4.5 L 5.5 -4.5 L -1.5 4.5 Z',
+  noteheadSquare: 'M -5 -4 L 5 -4 L 5 4 L -5 4 Z',
+  // Chant arrowhead / chevron glyphs
+  noteheadChantBlack: 'M -5.5 4.5 L 0 -5 L 5.5 4.5 L 0 1.5 Z',
+  noteheadChantHalf: 'M -5.5 4.5 L 0 -5 L 5.5 4.5 L 0 1.5 Z',
 };
 
 export const REST_GLYPHS: Record<number, string> = {

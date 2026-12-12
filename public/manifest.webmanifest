@@ -1,0 +1,20 @@
+{
+  "name": "Note-ation — Music Notation Editor",
+  "short_name": "Note-ation",
+  "description": "100% client-side music notation editor with multi-staff engraving, Web Audio playback, and iPad stylus handwriting recognition.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "categories": ["music", "productivity", "education"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

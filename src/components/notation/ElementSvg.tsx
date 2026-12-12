@@ -32,6 +32,7 @@ interface Props {
   noteheadShift?: number;
   hasResolvedTie?: boolean;
   isPageView?: boolean;
+  textYOffset?: number;
 }
 
 export const ElementSvg: React.FC<Props> = ({
@@ -48,6 +49,7 @@ export const ElementSvg: React.FC<Props> = ({
   noteheadShift = 0,
   hasResolvedTie = false,
   isPageView = false,
+  textYOffset = 0,
 }) => {
 
   if (element.type === 'note') {
@@ -141,17 +143,112 @@ export const ElementSvg: React.FC<Props> = ({
                 </text>
               )}
 
-              {/* Notehead */}
-              <ellipse
-                cx={noteheadCenterX}
-                cy={y}
-                rx={noteheadRx}
-                ry={4.2 * noteheadScale}
-                transform={`rotate(-20, ${noteheadCenterX}, ${y})`}
-                fill={isHollow ? 'none' : '#0f172a'}
-                stroke="#0f172a"
-                strokeWidth={isHollow ? 1.8 * voiceScale : 0}
-              />
+              {/* Notehead (per-pitch override falls back to note-level notehead) */}
+              {(() => {
+                const effHead = pitch.notehead ?? element.notehead ?? 'standard';
+                if (effHead === 'diamond') {
+                  return (
+                    <path
+                      d={MUSIC_GLYPHS.noteheadDiamondBlack}
+                      transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`}
+                      fill={isHollow ? 'none' : '#0f172a'}
+                      stroke="#0f172a"
+                      strokeWidth={isHollow ? 1.8 * voiceScale : 1.2 * voiceScale}
+                      data-testid="notehead-diamond"
+                    />
+                  );
+                }
+                if (effHead === 'x') {
+                  return (
+                    <path
+                      d={MUSIC_GLYPHS.noteheadXBlack}
+                      transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`}
+                      fill="none"
+                      stroke="#0f172a"
+                      strokeWidth={isHollow ? 1.6 * voiceScale : 2.0 * voiceScale}
+                      strokeLinecap="round"
+                      data-testid="notehead-x"
+                    />
+                  );
+                }
+                if (effHead === 'circle-x') {
+                  return (
+                    <g transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`} data-testid="notehead-circle-x">
+                      <circle cx={0} cy={0} r={5.4} fill="none" stroke="#0f172a" strokeWidth={1.5} />
+                      <path
+                        d={MUSIC_GLYPHS.noteheadCircleX}
+                        fill="none"
+                        stroke="#0f172a"
+                        strokeWidth={1.7}
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                }
+                if (effHead === 'triangle') {
+                  return (
+                    <path
+                      d={MUSIC_GLYPHS.noteheadTriangle}
+                      transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`}
+                      fill={isHollow ? 'none' : '#0f172a'}
+                      stroke="#0f172a"
+                      strokeWidth={isHollow ? 1.7 * voiceScale : 1.1 * voiceScale}
+                      strokeLinejoin="round"
+                      data-testid="notehead-triangle"
+                    />
+                  );
+                }
+                if (effHead === 'slash') {
+                  return (
+                    <path
+                      d={MUSIC_GLYPHS.noteheadSlash}
+                      transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`}
+                      fill={isHollow ? 'none' : '#0f172a'}
+                      stroke="#0f172a"
+                      strokeWidth={isHollow ? 1.6 * voiceScale : 1.0 * voiceScale}
+                      strokeLinejoin="round"
+                      data-testid="notehead-slash"
+                    />
+                  );
+                }
+                if (effHead === 'square') {
+                  return (
+                    <path
+                      d={MUSIC_GLYPHS.noteheadSquare}
+                      transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`}
+                      fill={isHollow ? 'none' : '#0f172a'}
+                      stroke="#0f172a"
+                      strokeWidth={isHollow ? 1.7 * voiceScale : 1.0 * voiceScale}
+                      data-testid="notehead-square"
+                    />
+                  );
+                }
+                if (effHead === 'chant') {
+                  return (
+                    <path
+                      d={MUSIC_GLYPHS.noteheadChantBlack}
+                      transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`}
+                      fill={isHollow ? 'none' : '#0f172a'}
+                      stroke="#0f172a"
+                      strokeWidth={isHollow ? 1.8 * voiceScale : 1.2 * voiceScale}
+                      data-testid="notehead-chant"
+                    />
+                  );
+                }
+                return (
+                  <ellipse
+                    cx={noteheadCenterX}
+                    cy={y}
+                    rx={noteheadRx}
+                    ry={4.2 * noteheadScale}
+                    transform={`rotate(-20, ${noteheadCenterX}, ${y})`}
+                    fill={isHollow ? 'none' : '#0f172a'}
+                    stroke="#0f172a"
+                    strokeWidth={isHollow ? 1.8 * voiceScale : 0}
+                    data-testid="notehead-standard"
+                  />
+                );
+              })()}
             </g>
           );
         })}
@@ -172,8 +269,8 @@ export const ElementSvg: React.FC<Props> = ({
             ));
           })}
 
-        {/* Stem (if not whole note) */}
-        {!isWhole && element.pitches.length > 0 && (() => {
+        {/* Stem (if not whole note and stemDirection !== 'none') */}
+        {!isWhole && element.stemDirection !== 'none' && element.pitches.length > 0 && (() => {
           const xPos = (isDown ? 1.5 : 12.5) * scale + shiftX;
           const y1 = isDown ? topPitchY : bottomPitchY;
           const stemLen = getNoteStemLength(element.duration, voice, noteheadScale);
@@ -195,8 +292,8 @@ export const ElementSvg: React.FC<Props> = ({
           );
         })()}
 
-        {/* Flags for 8th, 16th, 32nd, 64th, 128th, 256th notes (suppressed when beamed) */}
-        {!beamInfo?.isBeamed && element.duration >= 8 && element.pitches.length > 0 && (() => {
+        {/* Flags for 8th, 16th, 32nd, 64th, 128th, 256th notes (suppressed when beamed or stemless) */}
+        {!beamInfo?.isBeamed && element.stemDirection !== 'none' && element.duration >= 8 && element.pitches.length > 0 && (() => {
           const xPos = (isDown ? 1.5 : 12.5) * scale + shiftX;
           const stemLen = getNoteStemLength(element.duration, voice, noteheadScale);
           const yTip = isDown ? bottomPitchY + stemLen : topPitchY - stemLen;
@@ -692,6 +789,19 @@ export const ElementSvg: React.FC<Props> = ({
   }
 
   if (element.type === 'clef') {
+    if (element.clefType === 'percussion') {
+      return (
+        <g transform={`translate(${x}, 0)`} data-testid="inline-clef">
+          <path
+            d={MUSIC_GLYPHS.percussionClef}
+            transform={`translate(0, ${centerY - 20 * scale}) scale(${scale})`}
+            fill="#0f172a"
+            data-testid="percussion-clef"
+          />
+        </g>
+      );
+    }
+
     const clefGlyphs: Record<string, string> = {
       treble: '𝄞',
       bass: '𝄢',
@@ -923,7 +1033,7 @@ export const ElementSvg: React.FC<Props> = ({
         >
           <rect
             x={0}
-            y={centerY - 46 * scale}
+            y={centerY - 46 * scale + textYOffset}
             width={badgeWidth}
             height={18 * scale}
             rx={3}
@@ -934,7 +1044,7 @@ export const ElementSvg: React.FC<Props> = ({
           />
           <text
             x={badgeWidth / 2}
-            y={centerY - 33 * scale}
+            y={centerY - 33 * scale + textYOffset}
             textAnchor="middle"
             fill={isSelected ? '#2563eb' : '#1e293b'}
             fontSize={fontSize}
@@ -967,7 +1077,7 @@ export const ElementSvg: React.FC<Props> = ({
         >
           <text
             x={4}
-            y={centerY - 28 * scale}
+            y={centerY - 28 * scale + textYOffset}
             fill={isSelected ? '#2563eb' : '#0f172a'}
             fontSize={fontSize}
             fontWeight={fontWeight}
@@ -981,7 +1091,7 @@ export const ElementSvg: React.FC<Props> = ({
     }
 
     // Performance Note
-    const textY = element.placement === 'below' ? centerY + 36 * scale : centerY - 16 * scale;
+    const textY = (element.placement === 'below' ? centerY + 36 * scale : centerY - 16 * scale) + textYOffset;
     const fontSize = fonts?.chordsAndText
       ? `${(fonts.chordsAndText.sizePt ?? 12) * scale}pt`
       : 12 * scale;

@@ -12,6 +12,7 @@ import {
   ScoreFontsConfig,
   ClefType,
   BarLineElement,
+  ActiveLyricInput,
 } from '../../types/score';
 import {
   STAFF_LINE_SPACING,
@@ -28,6 +29,7 @@ import {
   resolveStaffOttavas,
   computeOttavaGeometry,
   getFinalBarlineLayout,
+  getElementVisualCenterX,
 } from '../../engine/layout/geometry';
 
 import { computeStaffElementPositions, PositionedElement } from '../../engine/layout/ribbon';
@@ -35,12 +37,19 @@ import { MultiMeasureRest } from '../../engine/layout/pagination';
 import { ElementSvg } from './ElementSvg';
 import { CursorSvg } from './CursorSvg';
 import { GhostNoteSvg } from './GhostNoteSvg';
+import { InlineLyricInput, LyricAdvanceType } from './InlineLyricInput';
+import { InkOverlaySvg } from './InkOverlaySvg';
+import { RecognizedInkAction } from '../../engine/ink/musicInkRecognizer';
+import { MUSIC_GLYPHS } from '../../utils/musicGlyphs';
 
 interface Props {
   staff?: Staff;
   elements?: MusicElement[];
   substaffElements?: MusicElement[];
   substaffPositionedElements?: PositionedElement[];
+  substaffLyrics?: string[];
+  substaffVerses?: string[][];
+  substaffLyricPlacement?: 'above' | 'below';
   clef?: ClefType;
   isMergedSubstaff?: boolean;
   isActive?: boolean;
@@ -64,6 +73,16 @@ interface Props {
   fonts?: ScoreFontsConfig;
   autoBeaming?: boolean;
   isPageView?: boolean;
+  activeLyricInput?: ActiveLyricInput | null;
+  onCommitLyric?: (text: string, options: { trailingHyphen?: boolean; advance: LyricAdvanceType }) => void;
+  onCancelLyric?: () => void;
+  onLyricDoubleClick?: (noteId: string, verseIndex: number) => void;
+  activeNotehead?: import('../../types/score').NoteheadType;
+  svgHeightOverride?: number;
+  drawMode?: boolean;
+  stylusOnly?: boolean;
+  onInkRecognized?: (action: RecognizedInkAction) => void;
+  onInkUnrecognized?: () => void;
 }
 
 export const StaffSvg: React.FC<Props> = ({
@@ -71,6 +90,9 @@ export const StaffSvg: React.FC<Props> = ({
   elements,
   substaffElements,
   substaffPositionedElements,
+  substaffLyrics,
+  substaffVerses,
+  substaffLyricPlacement = 'above',
   clef,
   isMergedSubstaff,
   isActive = false,
@@ -94,6 +116,16 @@ export const StaffSvg: React.FC<Props> = ({
   fonts,
   autoBeaming = false,
   isPageView = false,
+  activeLyricInput,
+  onCommitLyric,
+  onCancelLyric,
+  onLyricDoubleClick,
+  activeNotehead,
+  svgHeightOverride,
+  drawMode = false,
+  stylusOnly = false,
+  onInkRecognized,
+  onInkUnrecognized,
 }) => {
   const effectiveStaff: Staff = staff
     ? {
@@ -111,7 +143,7 @@ export const StaffSvg: React.FC<Props> = ({
         elements: elements || [],
       };
 
-  const lines = [-2, -1, 0, 1, 2]; // 5 staff lines
+  const lines = effectiveStaff.linesCount === 1 ? [0] : [-2, -1, 0, 1, 2]; // 1-line or standard 5-line staff
   const positionedElements =
     propPositionedElements ||
     computeStaffElementPositions(
@@ -815,10 +847,12 @@ export const StaffSvg: React.FC<Props> = ({
     positionedElements,
     centerY,
     scale,
-    hasSubstaff ? 'voice-1' : undefined
+    hasSubstaff ? 'voice-1' : undefined,
+    beamedNoteMap
   );
   const tupletElements: React.ReactNode[] = tupletGroups.map((tg, idx) => {
-    const halfGap = 9 * scale;
+    const textWidthEstimate = tg.displayText.length * 8 * scale;
+    const halfGap = (Math.max(9, textWidthEstimate / 2 + 4)) * scale;
     const gapLeft = tg.numberX - halfGap;
     const gapRight = tg.numberX + halfGap;
     const bracketPath = tg.hasBracket
@@ -850,7 +884,7 @@ export const StaffSvg: React.FC<Props> = ({
           fill="#0f172a"
           data-testid="tuplet-number"
         >
-          {tg.actual}
+          {tg.displayText}
         </text>
       </g>
     );
@@ -858,10 +892,11 @@ export const StaffSvg: React.FC<Props> = ({
 
   const substaffTupletGroups =
     substaffElements && substaffPositioned.length > 0
-      ? computeTupletGroups(substaffPositioned, centerY, scale, 'voice-2')
+      ? computeTupletGroups(substaffPositioned, centerY, scale, 'voice-2', subBeamedNoteMap)
       : [];
   const substaffTupletElements: React.ReactNode[] = substaffTupletGroups.map((tg, idx) => {
-    const halfGap = 9 * scale;
+    const textWidthEstimate = tg.displayText.length * 8 * scale;
+    const halfGap = (Math.max(9, textWidthEstimate / 2 + 4)) * scale;
     const gapLeft = tg.numberX - halfGap;
     const gapRight = tg.numberX + halfGap;
     const bracketPath = tg.hasBracket
@@ -893,7 +928,7 @@ export const StaffSvg: React.FC<Props> = ({
           fill="#0f172a"
           data-testid="tuplet-number"
         >
-          {tg.actual}
+          {tg.displayText}
         </text>
       </g>
     );
@@ -959,7 +994,32 @@ export const StaffSvg: React.FC<Props> = ({
     }
   }
 
-  // Staff Lyrics Layout (TASK-18)
+  // Smart downward beam/stem clearance so lyrics never collide with substaff or low downward beams
+  let lowestDownwardBeamOrStemY = -Infinity;
+  for (const bg of [...beamedGroups, ...subBeamedGroups]) {
+    if (bg.stemDirection === 'down') {
+      for (const bn of bg.notes) {
+        if (bn.stemTipY > lowestDownwardBeamOrStemY) {
+          lowestDownwardBeamOrStemY = bn.stemTipY;
+        }
+      }
+    }
+  }
+  if (substaffElements && substaffElements.length > 0) {
+    for (const el of substaffElements) {
+      if (el.type === 'note' && !subBeamedNoteMap.has(el.id) && el.duration > 1 && el.stemDirection !== 'none') {
+        const ys = (el.pitches || []).map((p) => calculatePitchY(centerY, p.diatonicOffset, scale));
+        if (ys.length > 0) {
+          const stemBottomY = Math.max(...ys) + 26 * scale;
+          if (stemBottomY > lowestDownwardBeamOrStemY) {
+            lowestDownwardBeamOrStemY = stemBottomY;
+          }
+        }
+      }
+    }
+  }
+
+  // Staff Lyrics Layout (TASK-18 + Smart Downward Beam Clearance)
   const lyricsLayout = computeStaffLyricsLayout(
     effectiveStaff.elements,
     effectiveStaff.lyrics,
@@ -967,8 +1027,41 @@ export const StaffSvg: React.FC<Props> = ({
     centerY,
     effectiveStaff.verses,
     fullStaffElements,
-    scale
+    scale,
+    lowestDownwardBeamOrStemY !== -Infinity
+      ? { baselineOffsetY: lowestDownwardBeamOrStemY + 15 * scale }
+      : undefined
   );
+
+  // Substaff (Voice 2) Lyrics Layout (TASK-39 / TASK-42A)
+  const primaryLowestLyricY =
+    lyricsLayout.syllables.length > 0
+      ? Math.max(...lyricsLayout.syllables.map((s) => s.y))
+      : -Infinity;
+
+  const substaffLyricsLayout =
+    substaffElements && substaffElements.length > 0 && substaffPositioned.length > 0
+      ? computeStaffLyricsLayout(
+          substaffElements,
+          substaffLyrics || [],
+          substaffPositioned,
+          centerY,
+          substaffVerses,
+          undefined,
+          scale,
+          substaffLyricPlacement === 'below'
+            ? {
+                placement: 'below',
+                baselineOffsetY:
+                  primaryLowestLyricY !== -Infinity
+                    ? primaryLowestLyricY + 18 * scale
+                    : centerY + 38 * scale,
+              }
+            : {
+                placement: 'above',
+              }
+        )
+      : { syllables: [], hyphens: [], verseNumbers: [], extenders: [] };
 
   // Calculate staff line ending width (TASK-36).
   // - In Page View: the final system terminates flush with the system width (matching the thick stroke outer boundary).
@@ -988,11 +1081,18 @@ export const StaffSvg: React.FC<Props> = ({
   }
 
   // Calculate dynamic SVG bounding box height to accommodate all verse layers
-  const maxLyricY =
+  const maxPrimaryLyricY =
     lyricsLayout.syllables.length > 0
       ? Math.max(...lyricsLayout.syllables.map((s) => s.y)) + 16 * scale
       : 0;
-  const staffSvgHeight = Math.max(centerY * 2, maxLyricY + 8 * scale);
+  const maxSubstaffLyricY =
+    substaffLyricsLayout.syllables.length > 0
+      ? Math.max(...substaffLyricsLayout.syllables.map((s) => s.y)) + 16 * scale
+      : 0;
+  const maxLyricY = Math.max(maxPrimaryLyricY, maxSubstaffLyricY);
+  const staffSvgHeight = svgHeightOverride !== undefined
+    ? Math.max(svgHeightOverride, centerY * 2, maxLyricY + 8 * scale)
+    : Math.max(centerY * 2, maxLyricY + 8 * scale);
 
   return (
     <svg
@@ -1017,24 +1117,33 @@ export const StaffSvg: React.FC<Props> = ({
       ))}
 
       {/* Initial Clef Label */}
-      <text
-        x={12}
-        y={
-          effectiveStaff.initialClef === 'treble'
-            ? centerY + 25 * scale
-            : effectiveStaff.initialClef === 'bass'
-            ? centerY + 12 * scale
-            : effectiveStaff.initialClef === 'tenor'
-            ? centerY + 5 * scale
-            : centerY + 15 * scale
-        }
-        fontSize={scale === 1 ? (effectiveStaff.initialClef === 'treble' ? '78' : '62') : `${(effectiveStaff.initialClef === 'treble' ? 78 : 62) * scale}px`}
-        fontWeight="bold"
-        fill="#334155"
-        data-testid="initial-clef"
-      >
-        {effectiveStaff.initialClef === 'treble' ? '𝄞' : effectiveStaff.initialClef === 'bass' ? '𝄢' : '𝄡'}
-      </text>
+      {effectiveStaff.initialClef === 'percussion' ? (
+        <path
+          d={MUSIC_GLYPHS.percussionClef}
+          transform={`translate(8, ${centerY - 20 * scale}) scale(${scale})`}
+          fill="#334155"
+          data-testid="initial-clef"
+        />
+      ) : (
+        <text
+          x={12}
+          y={
+            effectiveStaff.initialClef === 'treble'
+              ? centerY + 25 * scale
+              : effectiveStaff.initialClef === 'bass'
+              ? centerY + 12 * scale
+              : effectiveStaff.initialClef === 'tenor'
+              ? centerY + 5 * scale
+              : centerY + 15 * scale
+          }
+          fontSize={scale === 1 ? (effectiveStaff.initialClef === 'treble' ? '78' : '62') : `${(effectiveStaff.initialClef === 'treble' ? 78 : 62) * scale}px`}
+          fontWeight="bold"
+          fill="#334155"
+          data-testid="initial-clef"
+        >
+          {effectiveStaff.initialClef === 'treble' ? '𝄞' : effectiveStaff.initialClef === 'bass' ? '𝄢' : '𝄡'}
+        </text>
+      )}
 
       {/* Render Musical Elements (Voice 1 / Primary) */}
       {positionedElements.map(({ element, x, width: itemWidth }, idx) => {
@@ -1077,6 +1186,63 @@ export const StaffSvg: React.FC<Props> = ({
           : isClef
           ? 'clef-element-wrapper'
           : undefined;
+
+        // Smart vertical collision avoidance for above-staff TextElements (part boxes, chords, performance notes)
+        let smartTextYOffset = 0;
+        if (isText) {
+          const textEl = element as TextElement;
+          if (textEl.placement !== 'below') {
+            const textSpanWidth =
+              textEl.category === 'part'
+                ? Math.max(32, textEl.text.length * 7.5 + 16)
+                : Math.max(24, textEl.text.length * 8 + 8);
+            const xMin = x - 8 * scale;
+            const xMax = x + textSpanWidth + 10 * scale;
+
+            let highestNoteOrStemY = centerY - 20 * scale;
+            const scanCandidates = [
+              ...positionedElements.map((p) => ({ pos: p, isSub: false })),
+              ...shiftedSubstaffPositioned.map((p) => ({ pos: p, isSub: true })),
+            ];
+            for (const { pos, isSub } of scanCandidates) {
+              if (pos.element.type !== 'note') continue;
+              if (pos.x < xMin || pos.x > xMax) continue;
+              const nEl = pos.element as NoteElement;
+              const pitchYs = (nEl.pitches || []).map((pt) => calculatePitchY(centerY, pt.diatonicOffset, scale));
+              if (pitchYs.length === 0) continue;
+              const topPitchY = Math.min(...pitchYs);
+              highestNoteOrStemY = Math.min(highestNoteOrStemY, topPitchY - 5 * scale);
+
+              const bInfo = isSub ? subBeamedNoteMap.get(nEl.id) : beamedNoteMap.get(nEl.id);
+              if (bInfo && bInfo.stemDirection === 'up') {
+                highestNoteOrStemY = Math.min(highestNoteOrStemY, bInfo.stemTipY);
+              } else if (nEl.duration > 1 && nEl.stemDirection !== 'none') {
+                const effDir = bInfo
+                  ? bInfo.stemDirection
+                  : hasSubstaff
+                  ? (isSub ? 'down' : 'up')
+                  : nEl.stemDirection === 'auto'
+                  ? (nEl.pitches[0].diatonicOffset >= 0 ? 'down' : 'up')
+                  : nEl.stemDirection;
+                if (effDir === 'up') {
+                  const stemLen = (isSub ? 24 : 32) * scale;
+                  highestNoteOrStemY = Math.min(highestNoteOrStemY, topPitchY - stemLen);
+                }
+              }
+            }
+
+            const defaultBottomY =
+              textEl.category === 'part'
+                ? centerY - 28 * scale
+                : textEl.category === 'chord'
+                ? centerY - 28 * scale
+                : centerY - 16 * scale;
+            const desiredBottomY = highestNoteOrStemY - 8 * scale;
+            if (desiredBottomY < defaultBottomY) {
+              smartTextYOffset = desiredBottomY - defaultBottomY;
+            }
+          }
+        }
 
         return (
           <g
@@ -1122,6 +1288,7 @@ export const StaffSvg: React.FC<Props> = ({
               voice={hasSubstaff ? 'voice-1' : undefined}
               hasResolvedTie={resolvedTieNoteIds.has(element.id)}
               isPageView={isPageView}
+              textYOffset={smartTextYOffset}
             />
           </g>
         );
@@ -1315,7 +1482,7 @@ export const StaffSvg: React.FC<Props> = ({
       {/* Visual Selection Box */}
       {selectionBox}
 
-      {/* Staff Lyrics (TASK-18) */}
+      {/* Staff Lyrics (TASK-18 / TASK-42A) */}
       {lyricsLayout.syllables.map((syl, sIdx) => (
         <text
           key={`lyric-syl-${syl.verseIndex}-${syl.elementId}-${sIdx}`}
@@ -1328,10 +1495,29 @@ export const StaffSvg: React.FC<Props> = ({
           fontSize={`${(fonts?.staffLyrics?.sizePt ?? 11) * scale}pt`}
           fontWeight={fonts?.staffLyrics?.bold ? 'bold' : 'normal'}
           fontStyle={fonts?.staffLyrics?.italic ? 'italic' : 'normal'}
-          className="fill-slate-800 select-none"
+          className="fill-slate-800 select-none cursor-text"
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onLyricDoubleClick?.(syl.elementId, syl.verseIndex);
+          }}
         >
           {syl.text}
         </text>
+      ))}
+
+      {/* Staff Lyric Melisma Extenders (TASK-42A) */}
+      {lyricsLayout.extenders?.map((ext, eIdx) => (
+        <line
+          key={`lyric-ext-${ext.verseIndex}-${eIdx}`}
+          data-testid="lyric-extender"
+          data-verse={ext.verseIndex}
+          x1={ext.x1}
+          y1={ext.y}
+          x2={ext.x2}
+          y2={ext.y}
+          stroke="#1e293b"
+          strokeWidth={Math.max(1, 1.1 * scale)}
+        />
       ))}
 
       {lyricsLayout.hyphens.map((hyp, hIdx) => (
@@ -1371,12 +1557,140 @@ export const StaffSvg: React.FC<Props> = ({
         </text>
       ))}
 
+      {/* Substaff (Voice 2) Lyrics (TASK-39 / TASK-42A) */}
+      {substaffLyricsLayout.syllables.map((syl, sIdx) => (
+        <text
+          key={`substaff-lyric-syl-${syl.verseIndex}-${syl.elementId}-${sIdx}`}
+          data-testid="substaff-lyric-syllable"
+          data-verse={syl.verseIndex}
+          data-placement={substaffLyricPlacement}
+          x={syl.x}
+          y={syl.y}
+          textAnchor="middle"
+          fontFamily={fonts?.staffLyrics?.family || 'Times New Roman'}
+          fontSize={`${(fonts?.staffLyrics?.sizePt ?? 11) * 0.85 * scale}pt`}
+          fontWeight={fonts?.staffLyrics?.bold ? 'bold' : 'normal'}
+          fontStyle="italic"
+          className="fill-indigo-900 select-none"
+        >
+          {syl.text}
+        </text>
+      ))}
+
+      {substaffLyricsLayout.extenders?.map((ext, eIdx) => (
+        <line
+          key={`substaff-lyric-ext-${ext.verseIndex}-${eIdx}`}
+          data-testid="substaff-lyric-extender"
+          data-verse={ext.verseIndex}
+          x1={ext.x1}
+          y1={ext.y}
+          x2={ext.x2}
+          y2={ext.y}
+          stroke="#312e81"
+          strokeWidth={Math.max(0.9, 1.0 * scale)}
+        />
+      ))}
+
+      {substaffLyricsLayout.hyphens.map((hyp, hIdx) => (
+        <text
+          key={`substaff-lyric-hyp-${hyp.verseIndex}-${hIdx}`}
+          data-testid="substaff-lyric-hyphen"
+          data-verse={hyp.verseIndex}
+          x={hyp.x}
+          y={hyp.y}
+          textAnchor="middle"
+          fontFamily={fonts?.staffLyrics?.family || 'Times New Roman'}
+          fontSize={`${(fonts?.staffLyrics?.sizePt ?? 11) * 0.85 * scale}pt`}
+          fontWeight={fonts?.staffLyrics?.bold ? 'bold' : 'normal'}
+          fontStyle="italic"
+          className="fill-indigo-900 select-none"
+        >
+          -
+        </text>
+      ))}
+
+      {substaffLyricsLayout.verseNumbers?.map((vn, vnIdx) => (
+        <text
+          key={`substaff-lyric-vn-${vn.verseIndex}-${vnIdx}`}
+          data-testid="substaff-lyric-verse-number"
+          data-verse={vn.verseIndex}
+          x={vn.x}
+          y={vn.y}
+          textAnchor="end"
+          fontFamily={fonts?.staffLyrics?.family || 'Times New Roman'}
+          fontSize={`${(fonts?.staffLyrics?.sizePt ?? 11) * scale}pt`}
+          fontWeight="bold"
+          fontStyle="normal"
+          className="fill-indigo-900 select-none font-bold"
+        >
+          {vn.text}
+        </text>
+      ))}
+
+      {/* Inline Lyric Input Editor (TASK-39) */}
+      {isActive && activeLyricInput && (() => {
+        const targetPos = positionedElements.find((p) => p.element.id === activeLyricInput.noteId);
+        if (!targetPos || targetPos.element.type !== 'note') return null;
+        const targetNote = targetPos.element as NoteElement;
+        const targetNoteX = getElementVisualCenterX(targetNote, targetPos.x);
+
+        // Find baseline Y for active verse
+        const activeVerse = activeLyricInput.verseIndex || 0;
+        const existingSyl = lyricsLayout.syllables.find(
+          (s) => s.elementId === activeLyricInput.noteId && s.verseIndex === activeVerse
+        );
+        const baselineY = existingSyl
+          ? existingSyl.y
+          : centerY + 38 * scale + activeVerse * (16 * scale);
+
+        const currentVal =
+          targetNote.lyrics?.[activeVerse] ?? (activeVerse === 0 ? targetNote.lyric ?? '' : '');
+
+        return (
+          <InlineLyricInput
+            key={`inline-lyric-${activeLyricInput.noteId}-${activeVerse}`}
+            x={targetNoteX}
+            y={baselineY}
+            verseIndex={activeVerse}
+            initialValue={currentVal}
+            onCommit={(val, options) => onCommitLyric?.(val, options)}
+            onCancel={() => onCancelLyric?.()}
+          />
+        );
+      })()}
+
       {/* Active Cursor and Ghost Note */}
-      {isActive && (
+      {isActive && !drawMode && (
         <>
           <CursorSvg x={cursorX} centerY={centerY} scale={scale} />
-          <GhostNoteSvg x={cursorX + 6 * scale} centerY={centerY} diatonicOffset={pitchOffset} scale={scale} />
+          <GhostNoteSvg
+            x={cursorX + 6 * scale}
+            centerY={centerY}
+            diatonicOffset={pitchOffset}
+            scale={scale}
+            notehead={activeNotehead}
+            isPercussion={
+              effectiveStaff.initialClef === 'percussion' ||
+              effectiveStaff.instrument === 'drum-kit' ||
+              effectiveStaff.instrument === 'percussion'
+            }
+          />
         </>
+      )}
+
+      {/* Freehand Ink Drawing Overlay (iPad / Stylus / Touch / Mouse) */}
+      {drawMode && onInkRecognized && (
+        <InkOverlaySvg
+          width={width}
+          height={staffSvgHeight}
+          centerY={centerY}
+          scale={scale}
+          clef={effectiveStaff.initialClef}
+          positionedElements={positionedElements}
+          stylusOnly={stylusOnly}
+          onRecognized={onInkRecognized}
+          onUnrecognized={onInkUnrecognized}
+        />
       )}
     </svg>
   );
