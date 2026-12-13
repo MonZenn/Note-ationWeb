@@ -717,6 +717,57 @@ function extractDrawnAugmentationDots(
   };
 }
 
+/**
+ * Distinguishes Whole Rest (hangs DOWN below a line: ‾▀‾, or drawn in upper space 3 hanging from line 4)
+ * from Half Rest (sits UP on a line: _▄_, or drawn in lower space 3 sitting on line 3).
+ */
+function isDrawnWholeRest(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  centerY: number,
+  scale: number
+): boolean {
+  // 1. Multi-stroke hat check: widest horizontal brim line + rectangle box above or below it
+  if (strokes.length >= 2) {
+    let brimIdx = -1;
+    let bestWidth = 0;
+    metrics.forEach((m, idx) => {
+      if (m.width >= 8 * scale && m.height <= 6.5 * scale && m.width > bestWidth) {
+        bestWidth = m.width;
+        brimIdx = idx;
+      }
+    });
+    if (brimIdx !== -1) {
+      const brimY = metrics[brimIdx].cy;
+      const otherMetrics = metrics.filter((_, idx) => idx !== brimIdx);
+      const boxCy = otherMetrics.reduce((s, m) => s + m.cy, 0) / otherMetrics.length;
+      if (boxCy > brimY + 1.2 * scale) return true;  // Box hangs BELOW the line -> Whole Rest
+      if (boxCy < brimY - 1.2 * scale) return false; // Box sits ABOVE the line -> Half Rest
+    }
+  }
+
+  // 2. Single-stroke hat check: compare horizontal spread in top half vs bottom half
+  const allPts = strokes.flatMap((s) => s.points);
+  if (allPts.length >= 4) {
+    const minY = Math.min(...allPts.map((p) => p.y));
+    const maxY = Math.max(...allPts.map((p) => p.y));
+    const midY = (minY + maxY) * 0.5;
+    const topPts = allPts.filter((p) => p.y <= midY);
+    const botPts = allPts.filter((p) => p.y > midY);
+    const spread = (arr: InkPoint[]) =>
+      arr.length > 0 ? Math.max(...arr.map((p) => p.x)) - Math.min(...arr.map((p) => p.x)) : 0;
+    const topW = spread(topPts);
+    const botW = spread(botPts);
+    if (topW > botW * 1.22 && topW >= 10 * scale) return true;  // Brim on top -> Whole Rest
+    if (botW > topW * 1.22 && botW >= 10 * scale) return false; // Brim on bottom -> Half Rest
+  }
+
+  // 3. Staff-position fallback (plain box/bar without brim): upper half of space 3 (hanging from line 4)
+  const overallCy =
+    (Math.min(...metrics.map((m) => m.minY)) + Math.max(...metrics.map((m) => m.maxY))) * 0.5;
+  return overallCy <= centerY - 5 * scale;
+}
+
 function mapHomusLabelToAction(
   label: HomusClassName,
   strokes: InkStroke[],
@@ -778,8 +829,7 @@ function mapHomusLabelToAction(
     case 'Thirty-Two-Note':
       return makeNote(32);
     case 'Whole-Half-Rest': {
-      // Whole rest hangs from line 4 (above centerY - 2.5*scale); Half rest sits on line 3
-      const isWholeRest = overallCy < centerY - 2.5 * scale;
+      const isWholeRest = isDrawnWholeRest(strokes, metrics, centerY, scale);
       return {
         kind: 'rest',
         duration: isWholeRest ? 1 : 2,
@@ -1213,7 +1263,7 @@ export function recognizeMusicInk(
         };
       }
       if (Math.abs(m.cy - centerY) <= 14 * scale) {
-        const isWholeRest = m.cy < centerY - 2.5 * scale;
+        const isWholeRest = m.cy <= centerY - 5 * scale;
         return {
           kind: 'rest',
           duration: isWholeRest ? 1 : 2,
