@@ -1683,9 +1683,176 @@ export function recognizeMusicInk(
 }
 
 /**
+ * Detects an all-in-one drawn beamed note group (2..6 noteheads/stems + 1 or 2 horizontal
+ * beam lines connecting their stem tips) and returns [note1, note2, ..., beamAction].
+ */
+function recognizeBeamedGroupInBatch(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  ctx: InkStaffContext
+): RecognizedInkAction[] | null {
+  const { centerY, scale, clef, positionedElements } = ctx;
+  if (strokes.length < 3) return null;
+
+  // Identify wide horizontal beam strokes (width >= 22*scale, mostly horizontal/slanted)
+  const beamIndices: number[] = [];
+  metrics.forEach((m, idx) => {
+    const slope = Math.abs(m.last.y - m.first.y) / Math.max(1, m.width);
+    if (
+      m.width >= 22 * scale &&
+      m.width >= Math.max(1, m.height) * 1.6 &&
+      slope <= 0.65 &&
+      m.xReversals <= 1 &&
+      m.yReversals <= 1
+    ) {
+      beamIndices.push(idx);
+    }
+  });
+
+  if (beamIndices.length === 0 || beamIndices.length > 2) return null;
+
+  const beamSet = new Set(beamIndices);
+  const beamMinX = Math.min(...beamIndices.map((i) => metrics[i].minX));
+  const beamMaxX = Math.max(...beamIndices.map((i) => metrics[i].maxX));
+  const beamAvgY = beamIndices.reduce((s, i) => s + metrics[i].cy, 0) / beamIndices.length;
+
+  const nonBeamIndices = strokes.map((_, i) => i).filter((i) => !beamSet.has(i));
+  if (nonBeamIndices.length < 2) return null;
+
+  // Ensure the non-beam strokes lie horizontally under/above the beam span
+  const inSpan = nonBeamIndices.filter(
+    (i) => metrics[i].cx >= beamMinX - 16 * scale && metrics[i].cx <= beamMaxX + 16 * scale
+  );
+  if (inSpan.length < 2) return null;
+
+  // Find tall stem/combined-head+stem strokes inside the beam span
+  const stemIndices = inSpan
+    .filter((i) => metrics[i].height >= 14 * scale && metrics[i].height >= Math.max(1, metrics[i].width) * 0.7)
+    .sort((a, b) => metrics[a].cx - metrics[b].cx);
+
+  if (stemIndices.length < 2) return null;
+
+  // Avoid confusing a Sharp (#) with a beamed group (Sharp's 2 verticals are < 11*scale apart)
+  const stemSpanX = metrics[stemIndices[stemIndices.length - 1]].cx - metrics[stemIndices[0]].cx;
+  if (stemSpanX < 14 * scale) return null;
+
+  // Assign any separate compact notehead strokes to their nearest stem
+  const stemSet = new Set(stemIndices);
+  const stemBuckets: number[][] = stemIndices.map((sIdx) => [sIdx]);
+  for (const idx of inSpan) {
+    if (stemSet.has(idx)) continue;
+    const m = metrics[idx];
+    let bestBucket = 0;
+    let bestDist = Infinity;
+    stemIndices.forEach((sIdx, bIdx) => {
+      const d = Math.abs(m.cx - metrics[sIdx].cx);
+      if (d < bestDist) {
+        bestDist = d;
+        bestBucket = bIdx;
+      }
+    });
+    if (bestDist <= 18 * scale) {
+      stemBuckets[bestBucket].push(idx);
+    }
+  }
+
+  const duration: DurationValue = beamIndices.length >= 2 ? 16 : 8;
+  const noteActions: RecognizedInkAction[] = [];
+
+  for (const bucket of stemBuckets) {
+    const stemM = metrics[bucket[0]];
+    // The beam is at the stem tips, so the notehead is ALWAYS at the opposite end from beamAvgY!
+    const beamIsAtTop = Math.abs(beamAvgY - stemM.minY) <= Math.abs(beamAvgY - stemM.maxY);
+
+    // Check if there is a separate notehead stroke in this bucket
+    const headCandidateIdx = bucket.slice(1).find((idx) => isCompactNotehead(metrics[idx], scale));
+    const headX = headCandidateIdx !== undefined ? metrics[headCandidateIdx].cx : stemM.cx;
+    const headY =
+      headCandidateIdx !== undefined
+        ? metrics[headCandidateIdx].cy
+        : beamIsAtTop
+        ? stemM.maxY - 4.5 * scale
+        : stemM.minY + 4.5 * scale;
+
+    const offset = yToDiatonicOffset(headY, centerY, scale);
+    noteActions.push({
+      kind: 'note',
+      duration,
+      diatonicOffset: offset,
+      insertIndex: findInsertIndex(headX, positionedElements),
+      label: `${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
+    });
+  }
+
+  if (noteActions.length < 2) return null;
+
+  const firstInsertIndex =
+    noteActions[0].kind === 'note' ? noteActions[0].insertIndex : positionedElements.length;
+  const beamAction: RecognizedInkAction = {
+    kind: 'beam',
+    startIndex: firstInsertIndex,
+    endIndex: firstInsertIndex + noteActions.length - 1,
+    forceDuration: duration,
+    label: `Beamed ${noteActions.length} ${duration === 16 ? '16th' : '8th'} Notes`,
+  };
+
+  return [...noteActions, beamAction];
+}
+
+/**
+ * If a horizontal cluster accidentally contains 2+ tall vertical stems spaced >= 13*scale apart
+ * (e.g., two notes drawn closely side-by-side) and is NOT a Sharp (#), splits it into
+ * separate per-note clusters around each stem.
+ */
+function splitClusterByMultipleStems(cluster: InkStroke[], scale: number): InkStroke[][] {
+  if (cluster.length < 2) return [cluster];
+  const mList = cluster.map((s) => computeStrokeMetrics(s, scale));
+
+  // If it looks like a Sharp (#) (2+ verticals very close + 1+ horizontal bars), keep intact
+  const horizCount = mList.filter((m) => isHorizontalStroke(m, scale)).length;
+  const stemIndices = mList
+    .map((m, idx) => ({ m, idx }))
+    .filter(({ m }) => m.height >= 15 * scale && m.height >= Math.max(1, m.width) * 0.85)
+    .sort((a, b) => a.m.cx - b.m.cx);
+
+  if (stemIndices.length < 2) return [cluster];
+
+  // Check if consecutive stems are separated by >= 13*scale (real separate notes, not a Sharp)
+  const splitStems = [stemIndices[0]];
+  for (let i = 1; i < stemIndices.length; i++) {
+    const prev = splitStems[splitStems.length - 1];
+    if (stemIndices[i].m.cx - prev.m.cx >= 13 * scale) {
+      splitStems.push(stemIndices[i]);
+    }
+  }
+  if (splitStems.length < 2) return [cluster];
+  if (horizCount >= 2 && splitStems[splitStems.length - 1].m.cx - splitStems[0].m.cx <= 16 * scale) {
+    return [cluster];
+  }
+
+  // Assign every stroke in the cluster to its nearest stem X
+  const buckets: InkStroke[][] = splitStems.map(() => []);
+  cluster.forEach((stroke, idx) => {
+    const cx = mList[idx].cx;
+    let best = 0;
+    let bestDist = Infinity;
+    splitStems.forEach((st, bIdx) => {
+      const d = Math.abs(cx - st.m.cx);
+      if (d < bestDist) {
+        bestDist = d;
+        best = bIdx;
+      }
+    });
+    buckets[best].push(stroke);
+  });
+
+  return buckets.filter((b) => b.length > 0);
+}
+
+/**
  * Splits a multi-element batch of strokes horizontally into independent left-to-right symbol
  * clusters (so the user can draw several notes/rests/barlines rapidly in one continuous flow),
- * while preserving multi-note spanners like double beams.
+ * while also recognizing all-in-one beamed note groups (♫ / ♬) and double beams.
  */
 export function recognizeMusicInkBatch(
   strokes: InkStroke[],
@@ -1701,7 +1868,7 @@ export function recognizeMusicInkBatch(
   const { scale } = ctx;
   const metrics = validStrokes.map((s) => computeStrokeMetrics(s, scale));
 
-  // If the batch is a double beam across 2+ existing notes, keep it together
+  // 1. Double beam across 2+ existing notes
   if (
     validStrokes.length === 2 &&
     metrics.every((m) => isHorizontalStroke(m, scale) && m.width >= 24 * scale)
@@ -1710,11 +1877,17 @@ export function recognizeMusicInkBatch(
     if (beam && beam.kind === 'beam') return [beam];
   }
 
-  // Sort strokes left-to-right by minX and cluster horizontally overlapping/adjacent strokes
-  const order = validStrokes.map((_, idx) => idx).sort((a, b) => metrics[a].minX - metrics[b].minX);
-  const gapThreshold = 14 * scale;
+  // 2. All-in-one Beamed Note Group (2..6 notes + 1 or 2 connecting beam lines drawn together!)
+  const beamedGroup = recognizeBeamedGroupInBatch(validStrokes, metrics, ctx);
+  if (beamedGroup) {
+    return beamedGroup;
+  }
 
-  const clusters: InkStroke[][] = [];
+  // 3. Sort strokes left-to-right by minX and cluster horizontally overlapping/adjacent strokes
+  const order = validStrokes.map((_, idx) => idx).sort((a, b) => metrics[a].minX - metrics[b].minX);
+  const gapThreshold = 8 * scale;
+
+  const rawClusters: InkStroke[][] = [];
   let currentCluster: InkStroke[] = [validStrokes[order[0]]];
   let clusterMaxX = metrics[order[0]].maxX;
 
@@ -1725,20 +1898,43 @@ export function recognizeMusicInkBatch(
       currentCluster.push(validStrokes[idx]);
       if (m.maxX > clusterMaxX) clusterMaxX = m.maxX;
     } else {
-      clusters.push(currentCluster);
+      rawClusters.push(currentCluster);
       currentCluster = [validStrokes[idx]];
       clusterMaxX = m.maxX;
     }
   }
-  clusters.push(currentCluster);
+  rawClusters.push(currentCluster);
 
-  if (clusters.length === 1) {
-    const res = recognizeMusicInk(validStrokes, ctx);
+  // 4. Split any cluster that still contains 2+ separate stems (closely-drawn consecutive notes)
+  const finalClusters: InkStroke[][] = [];
+  for (const c of rawClusters) {
+    // First check if this sub-cluster itself is an all-in-one beamed group
+    if (c.length >= 3) {
+      const subMetrics = c.map((s) => computeStrokeMetrics(s, scale));
+      const subBeam = recognizeBeamedGroupInBatch(c, subMetrics, ctx);
+      if (subBeam) {
+        finalClusters.push(c);
+        continue;
+      }
+    }
+    finalClusters.push(...splitClusterByMultipleStems(c, scale));
+  }
+
+  if (finalClusters.length === 1) {
+    const res = recognizeMusicInk(finalClusters[0], ctx);
     return res ? [res] : [];
   }
 
   const actions: RecognizedInkAction[] = [];
-  for (const cluster of clusters) {
+  for (const cluster of finalClusters) {
+    if (cluster.length >= 3) {
+      const subMetrics = cluster.map((s) => computeStrokeMetrics(s, scale));
+      const subBeam = recognizeBeamedGroupInBatch(cluster, subMetrics, ctx);
+      if (subBeam) {
+        actions.push(...subBeam);
+        continue;
+      }
+    }
     const res = recognizeMusicInk(cluster, ctx);
     if (res) actions.push(res);
   }

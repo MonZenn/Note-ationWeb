@@ -149,6 +149,14 @@ export const InkOverlaySvg: React.FC<Props> = ({
             insertIndex: action.insertIndex + insertedShift,
           });
           insertedShift++;
+        } else if (action.kind === 'beam' && insertedShift > 0) {
+          const groupLen = action.endIndex - action.startIndex + 1;
+          const shiftBeforeGroup = Math.max(0, insertedShift - groupLen);
+          onRecognized({
+            ...action,
+            startIndex: action.startIndex + shiftBeforeGroup,
+            endIndex: action.endIndex + shiftBeforeGroup,
+          });
         } else {
           onRecognized(action);
         }
@@ -188,23 +196,6 @@ export const InkOverlaySvg: React.FC<Props> = ({
 
     activePointerIdRef.current = e.pointerId;
     const pt = getLocalPoint(e);
-
-    // Rapid multi-element entry: if the user starts drawing a new symbol horizontally away
-    // from the pending strokes, immediately commit the previous symbol so they never have to pause!
-    if (drawTool === 'ink' && strokesRef.current.length > 0) {
-      let pMinX = Infinity;
-      let pMaxX = -Infinity;
-      for (const s of strokesRef.current) {
-        for (const p of s.points) {
-          if (p.x < pMinX) pMinX = p.x;
-          if (p.x > pMaxX) pMaxX = p.x;
-        }
-      }
-      const jumpMargin = 30 * scale;
-      if (pt.x < pMinX - jumpMargin || pt.x > pMaxX + jumpMargin) {
-        commitBatch(strokesRef.current);
-      }
-    }
 
     if (drawTool === 'move') {
       // Find touched element if any (used once to lock selection when no range is pre-selected)
