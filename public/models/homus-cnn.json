@@ -7,7 +7,6 @@
     "Quarter-Note",
     "Eighth-Note",
     "Sixteenth-Note",
-    "Thirty-Two-Note",
     "Whole-Half-Rest",
     "Quarter-Rest",
     "Eighth-Rest",
@@ -18,7 +17,7 @@
     "Natural",
     "Dot"
   ],
-  "valTop1Accuracy": 0.95,
+  "valTop1Accuracy": 0.9546,
   "layers": {
     "conv1": {
       "weightShape": [
@@ -29,7 +28,7 @@
       ],
       "weightOffset": 0,
       "weightLength": 144,
-      "weightScale": 0.03306216517771323,
+      "weightScale": 0.03194389944001445,
       "biasOffset": 144,
       "biasLength": 16
     },
@@ -42,7 +41,7 @@
       ],
       "weightOffset": 208,
       "weightLength": 4608,
-      "weightScale": 0.003283918373228058,
+      "weightScale": 0.0035572394611328604,
       "biasOffset": 4816,
       "biasLength": 32
     },
@@ -55,7 +54,7 @@
       ],
       "weightOffset": 4944,
       "weightLength": 13824,
-      "weightScale": 0.0029638820276485654,
+      "weightScale": 0.002552558117964136,
       "biasOffset": 18768,
       "biasLength": 48
     },
@@ -66,20 +65,20 @@
       ],
       "weightOffset": 18960,
       "weightLength": 27648,
-      "weightScale": 0.0031969533191891168,
+      "weightScale": 0.0023493909929681012,
       "biasOffset": 46608,
       "biasLength": 64
     },
     "fc2": {
       "weightShape": [
-        15,
+        14,
         64
       ],
       "weightOffset": 46864,
-      "weightLength": 960,
-      "weightScale": 0.003451346881746307,
-      "biasOffset": 47824,
-      "biasLength": 15
+      "weightLength": 896,
+      "weightScale": 0.002524513897933359,
+      "biasOffset": 47760,
+      "biasLength": 14
     }
   }
 }

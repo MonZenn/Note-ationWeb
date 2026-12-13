@@ -458,11 +458,206 @@ function estimateNoteheadAnchor(
   return { x: headX, y: headY };
 }
 
+interface ExtractedLedgerResult {
+  noteStrokes: InkStroke[];
+  noteMetrics: StrokeMetrics[];
+  ledgerLines: StrokeMetrics[];
+  side: 'above' | 'below' | null;
+}
+
+/**
+ * Detects short horizontal ledger-line strokes drawn above or below the 5-line staff
+ * alongside a note. Stripping them before CNN classification prevents ledger lines from
+ * distorting the note shape, AND counting them gives exact ledger-line pitch placement.
+ */
+function extractDrawnLedgerLines(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  centerY: number,
+  scale: number
+): ExtractedLedgerResult {
+  if (strokes.length < 2) {
+    return { noteStrokes: strokes, noteMetrics: metrics, ledgerLines: [], side: null };
+  }
+
+  const topStaffY = centerY - 2 * STAFF_LINE_SPACING * scale;
+  const botStaffY = centerY + 2 * STAFF_LINE_SPACING * scale;
+
+  const isLedgerCandidate = (m: StrokeMetrics): 'above' | 'below' | null => {
+    const isHorizDash =
+      m.width >= 6 * scale &&
+      m.width <= 34 * scale &&
+      m.height <= 6.5 * scale &&
+      m.width >= Math.max(1, m.height) * 1.9 &&
+      m.yReversals <= 1;
+    if (!isHorizDash) return null;
+    if (m.cy < topStaffY - 3 * scale) return 'above';
+    if (m.cy > botStaffY + 3 * scale) return 'below';
+    return null;
+  };
+
+  const aboveIndices: number[] = [];
+  const belowIndices: number[] = [];
+  metrics.forEach((m, idx) => {
+    const side = isLedgerCandidate(m);
+    if (side === 'above') aboveIndices.push(idx);
+    else if (side === 'below') belowIndices.push(idx);
+  });
+
+  // Require all ledger lines to be on one side and at least 1 non-ledger note stroke
+  let ledgerIdxSet: Set<number> | null = null;
+  let side: 'above' | 'below' | null = null;
+  if (aboveIndices.length > 0 && belowIndices.length === 0 && aboveIndices.length < strokes.length) {
+    ledgerIdxSet = new Set(aboveIndices);
+    side = 'above';
+  } else if (belowIndices.length > 0 && aboveIndices.length === 0 && belowIndices.length < strokes.length) {
+    ledgerIdxSet = new Set(belowIndices);
+    side = 'below';
+  }
+
+  if (!ledgerIdxSet || !side) {
+    return { noteStrokes: strokes, noteMetrics: metrics, ledgerLines: [], side: null };
+  }
+
+  const noteStrokes: InkStroke[] = [];
+  const noteMetrics: StrokeMetrics[] = [];
+  const ledgerLines: StrokeMetrics[] = [];
+  strokes.forEach((s, idx) => {
+    if (ledgerIdxSet!.has(idx)) {
+      ledgerLines.push(metrics[idx]);
+    } else {
+      noteStrokes.push(s);
+      noteMetrics.push(metrics[idx]);
+    }
+  });
+
+  // Ensure ledger lines are horizontally aligned with the note body
+  const noteCx =
+    (Math.min(...noteMetrics.map((m) => m.minX)) + Math.max(...noteMetrics.map((m) => m.maxX))) * 0.5;
+  const alignedLedgers = ledgerLines.filter((l) => Math.abs(l.cx - noteCx) <= 28 * scale);
+  if (alignedLedgers.length !== ledgerLines.length || alignedLedgers.length === 0) {
+    return { noteStrokes: strokes, noteMetrics: metrics, ledgerLines: [], side: null };
+  }
+
+  return { noteStrokes, noteMetrics, ledgerLines: alignedLedgers, side };
+}
+
+/**
+ * Computes exact diatonic offset from the number of drawn ledger lines above or below the staff
+ * and whether the notehead sits on, above, or below the outermost ledger line.
+ */
+function computePitchFromLedgerLines(
+  headY: number,
+  ledgerLines: StrokeMetrics[],
+  side: 'above' | 'below',
+  scale: number
+): number {
+  const count = Math.max(1, Math.min(5, ledgerLines.length));
+  const tol = 3.5 * scale;
+  if (side === 'above') {
+    const outerLineY = Math.min(...ledgerLines.map((l) => l.cy));
+    const lineOffset = 4 + 2 * count; // 1 line = +6 (A5), 2 lines = +8 (C6), 3 lines = +10 (E6)
+    if (headY < outerLineY - tol) return Math.min(14, lineOffset + 1);
+    if (headY > outerLineY + tol) return Math.max(5, lineOffset - 1);
+    return lineOffset;
+  } else {
+    const outerLineY = Math.max(...ledgerLines.map((l) => l.cy));
+    const lineOffset = -4 - 2 * count; // 1 line = -6 (C4), 2 lines = -8 (A3), 3 lines = -10 (F3)
+    if (headY > outerLineY + tol) return Math.max(-14, lineOffset - 1);
+    if (headY < outerLineY - tol) return Math.min(-5, lineOffset + 1);
+    return lineOffset;
+  }
+}
+
+/**
+ * Counts explicit separate flag strokes and built-in stem-tip flag hooks on a drawn note
+ * to fuse with CNN probabilities and prevent 8th/16th/quarter misclassifications.
+ */
+function analyzeNoteFlagStructure(
+  noteStrokes: InkStroke[],
+  noteMetrics: StrokeMetrics[],
+  scale: number
+): { explicitFlags: number; builtInFlags: number; hasStem: boolean } {
+  if (noteStrokes.length === 0) {
+    return { explicitFlags: 0, builtInFlags: 0, hasStem: false };
+  }
+  const stemIdx = noteMetrics.reduce(
+    (best, m, idx) => (m.height > noteMetrics[best].height ? idx : best),
+    0
+  );
+  const stem = noteMetrics[stemIdx];
+  const hasStem = stem.height >= 14 * scale;
+  if (!hasStem) {
+    return { explicitFlags: 0, builtInFlags: 0, hasStem: false };
+  }
+
+  if (noteStrokes.length === 1) {
+    const pts = noteStrokes[0].points;
+    const h = Math.max(1, stem.height);
+    const topPts = pts.filter((p) => p.y <= stem.minY + h * 0.38);
+    const botPts = pts.filter((p) => p.y >= stem.maxY - h * 0.38);
+    const spineX = findStemSpineX(pts, stem.cx);
+    const spread = (arr: InkPoint[]) =>
+      arr.length > 0 ? Math.max(...arr.map((p) => p.x)) - Math.min(...arr.map((p) => p.x)) : 0;
+    const topMaxX = topPts.length > 0 ? Math.max(...topPts.map((p) => p.x)) : spineX;
+    const topMinX = topPts.length > 0 ? Math.min(...topPts.map((p) => p.x)) : spineX;
+    const botMinX = botPts.length > 0 ? Math.min(...botPts.map((p) => p.x)) : spineX;
+    const topLooksLikeRightFlag =
+      topMaxX > spineX + 5 * scale &&
+      topMinX >= spineX - 2.5 * scale &&
+      botMinX < spineX - 2 * scale;
+    const headAtBottom = topLooksLikeRightFlag || spread(botPts) >= spread(topPts);
+    const builtInFlags = countBuiltInFlagsOnStem(noteStrokes[0], stem, headAtBottom, scale);
+    return { explicitFlags: 0, builtInFlags, hasStem: true };
+  }
+
+  // Multi-stroke: check if there's a separate compact notehead stroke
+  const stemLooksPure = stem.width <= 10 * scale && stem.xReversals <= 1;
+  let headIdx = -1;
+  let bestHeadDist = Infinity;
+  for (let i = 0; i < noteMetrics.length; i++) {
+    if (i === stemIdx) continue;
+    const m = noteMetrics[i];
+    if (!isCompactNotehead(m, scale)) continue;
+    const isRightFlagFlick =
+      m.width >= 6 * scale &&
+      m.height >= 4 * scale &&
+      m.startEndDist >= m.pathLength * 0.85 &&
+      m.last.x > m.first.x &&
+      m.cx > stem.cx + 1 * scale &&
+      (!stemLooksPure || m.last.y > m.first.y);
+    if (isRightFlagFlick) continue;
+    const d = Math.min(Math.abs(m.cy - stem.minY), Math.abs(m.cy - stem.maxY));
+    if (d < bestHeadDist) {
+      bestHeadDist = d;
+      headIdx = i;
+    }
+  }
+
+  const headAtBottom =
+    headIdx !== -1
+      ? Math.abs(noteMetrics[headIdx].cy - stem.maxY) <= Math.abs(noteMetrics[headIdx].cy - stem.minY)
+      : true;
+  const builtInFlags = countBuiltInFlagsOnStem(noteStrokes[stemIdx], stem, headAtBottom, scale);
+
+  let explicitFlags = 0;
+  for (let i = 0; i < noteMetrics.length; i++) {
+    if (i === stemIdx || i === headIdx) continue;
+    const m = noteMetrics[i];
+    if (Math.abs(m.cx - stem.cx) <= 34 * scale) {
+      explicitFlags++;
+    }
+  }
+
+  return { explicitFlags, builtInFlags, hasStem: true };
+}
+
 function mapHomusLabelToAction(
   label: HomusClassName,
   strokes: InkStroke[],
   metrics: StrokeMetrics[],
-  ctx: InkStaffContext
+  ctx: InkStaffContext,
+  ledgerInfo?: { ledgerLines: StrokeMetrics[]; side: 'above' | 'below' | null }
 ): RecognizedInkAction | null {
   const { centerY, scale, clef, positionedElements } = ctx;
   const overallMinX = Math.min(...metrics.map((m) => m.minX));
@@ -473,7 +668,10 @@ function mapHomusLabelToAction(
 
   const makeNote = (duration: DurationValue): RecognizedInkAction => {
     const anchor = estimateNoteheadAnchor(strokes, metrics, duration, scale);
-    const offset = yToDiatonicOffset(anchor.y, centerY, scale);
+    const offset =
+      ledgerInfo && ledgerInfo.side && ledgerInfo.ledgerLines.length > 0
+        ? computePitchFromLedgerLines(anchor.y, ledgerInfo.ledgerLines, ledgerInfo.side, scale)
+        : yToDiatonicOffset(anchor.y, centerY, scale);
     const chordHit = findNearestNote(anchor.x, positionedElements, 8 * scale);
     return {
       kind: 'note',
@@ -574,6 +772,13 @@ function mapHomusLabelToAction(
   }
 }
 
+const STEMMED_NOTE_LABELS = new Set<HomusClassName>([
+  'Half-Note',
+  'Quarter-Note',
+  'Eighth-Note',
+  'Sixteenth-Note',
+]);
+
 function classifyWithHomusCnn(
   strokes: InkStroke[],
   metrics: StrokeMetrics[],
@@ -582,24 +787,92 @@ function classifyWithHomusCnn(
   const model = getLoadedHomusCnnModel();
   if (!model) return null;
 
-  const preds = model.predict(strokes, 3);
-  if (preds.length === 0 || preds[0].probability < 0.32) return null;
+  // Strip drawn ledger lines above/below the staff before CNN classification
+  const { noteStrokes, noteMetrics, ledgerLines, side } = extractDrawnLedgerLines(
+    strokes,
+    metrics,
+    ctx.centerY,
+    ctx.scale
+  );
+  const ledgerInfo = side && ledgerLines.length > 0 ? { ledgerLines, side } : undefined;
 
-  const primary = mapHomusLabelToAction(preds[0].label, strokes, metrics, ctx);
+  const preds = model.predict(noteStrokes, 4);
+  if (preds.length === 0 || preds[0].probability < 0.30) return null;
+
+  // Flag-count fusion: combine CNN visual prediction with explicit drawn flag count
+  // so 1 flag reliably -> 8th, 2 flags reliably -> 16th, and 0 flags -> Quarter/Half.
+  const orderedLabels: { label: HomusClassName; probability: number }[] = preds.map((p) => ({
+    label: p.label,
+    probability: p.probability,
+  }));
+
+  const isStemmedCandidate =
+    STEMMED_NOTE_LABELS.has(orderedLabels[0].label) ||
+    (orderedLabels.length > 1 &&
+      STEMMED_NOTE_LABELS.has(orderedLabels[1].label) &&
+      orderedLabels[1].probability >= 0.15);
+
+  if (isStemmedCandidate) {
+    const { explicitFlags, builtInFlags, hasStem } = analyzeNoteFlagStructure(
+      noteStrokes,
+      noteMetrics,
+      ctx.scale
+    );
+    if (hasStem) {
+      let desiredLabel: HomusClassName | null = null;
+      if (explicitFlags >= 2 || (explicitFlags === 1 && builtInFlags >= 1)) {
+        desiredLabel = 'Sixteenth-Note';
+      } else if (explicitFlags === 1) {
+        desiredLabel = 'Eighth-Note';
+      } else if (
+        explicitFlags === 0 &&
+        builtInFlags === 0 &&
+        (orderedLabels[0].label === 'Eighth-Note' || orderedLabels[0].label === 'Sixteenth-Note') &&
+        orderedLabels[0].probability < 0.85
+      ) {
+        const halfAlt = orderedLabels.find((p) => p.label === 'Half-Note' && p.probability >= 0.15);
+        desiredLabel = halfAlt ? 'Half-Note' : 'Quarter-Note';
+      }
+
+      if (desiredLabel && orderedLabels[0].label !== desiredLabel) {
+        const existingIdx = orderedLabels.findIndex((p) => p.label === desiredLabel);
+        const boostedProb = Math.max(
+          orderedLabels[0].probability,
+          existingIdx !== -1 ? orderedLabels[existingIdx].probability : 0.75
+        );
+        if (existingIdx !== -1) orderedLabels.splice(existingIdx, 1);
+        orderedLabels.unshift({ label: desiredLabel, probability: boostedProb });
+      }
+    }
+  }
+
+  const primary = mapHomusLabelToAction(
+    orderedLabels[0].label,
+    noteStrokes,
+    noteMetrics,
+    ctx,
+    ledgerInfo
+  );
   if (!primary) return null;
 
   const alternatives: RecognizedInkAction[] = [];
-  for (let i = 1; i < preds.length; i++) {
-    if (preds[i].probability < 0.08) continue;
-    const alt = mapHomusLabelToAction(preds[i].label, strokes, metrics, ctx);
+  for (let i = 1; i < orderedLabels.length && alternatives.length < 2; i++) {
+    if (orderedLabels[i].probability < 0.06) continue;
+    const alt = mapHomusLabelToAction(
+      orderedLabels[i].label,
+      noteStrokes,
+      noteMetrics,
+      ctx,
+      ledgerInfo
+    );
     if (alt && alt.label !== primary.label) {
-      alternatives.push({ ...alt, aiConfidence: preds[i].probability });
+      alternatives.push({ ...alt, aiConfidence: orderedLabels[i].probability });
     }
   }
 
   return {
     ...primary,
-    aiConfidence: preds[0].probability,
+    aiConfidence: orderedLabels[0].probability,
     ...(alternatives.length > 0 ? { alternatives } : {}),
   };
 }
@@ -1122,6 +1395,31 @@ export function recognizeMusicInk(
   const aiMulti = classifyWithHomusCnn(validStrokes, metrics, ctx);
   if (aiMulti) {
     return aiMulti;
+  }
+
+  // 2-Ledger Fallback (when CNN is not loaded): strip drawn ledger lines, classify note, and snap pitch to ledger count
+  const ledgerExtracted = extractDrawnLedgerLines(validStrokes, metrics, centerY, scale);
+  if (ledgerExtracted.side && ledgerExtracted.ledgerLines.length > 0) {
+    const inner = recognizeMusicInk(ledgerExtracted.noteStrokes, ctx);
+    if (inner && inner.kind === 'note') {
+      const anchor = estimateNoteheadAnchor(
+        ledgerExtracted.noteStrokes,
+        ledgerExtracted.noteMetrics,
+        inner.duration,
+        scale
+      );
+      const exactOffset = computePitchFromLedgerLines(
+        anchor.y,
+        ledgerExtracted.ledgerLines,
+        ledgerExtracted.side,
+        scale
+      );
+      return {
+        ...inner,
+        diatonicOffset: exactOffset,
+        label: `${inner.chordTargetIndex !== undefined ? 'Chord ' : ''}${durationLabel(inner.duration)} ${diatonicOffsetToPitchLabel(exactOffset, clef)}`,
+      };
+    }
   }
 
   // 2A. Sharp (#): >=2 vertical strokes + >=1 horizontal/slanted strokes
