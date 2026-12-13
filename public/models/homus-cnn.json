@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "inputSize": 28,
+  "classes": [
+    "Whole-Note",
+    "Half-Note",
+    "Quarter-Note",
+    "Eighth-Note",
+    "Sixteenth-Note",
+    "Thirty-Two-Note",
+    "Whole-Half-Rest",
+    "Quarter-Rest",
+    "Eighth-Rest",
+    "Sixteenth-Rest",
+    "Barline",
+    "Sharp",
+    "Flat",
+    "Natural",
+    "Dot"
+  ],
+  "valTop1Accuracy": 0.95,
+  "layers": {
+    "conv1": {
+      "weightShape": [
+        16,
+        1,
+        3,
+        3
+      ],
+      "weightOffset": 0,
+      "weightLength": 144,
+      "weightScale": 0.03306216517771323,
+      "biasOffset": 144,
+      "biasLength": 16
+    },
+    "conv2": {
+      "weightShape": [
+        32,
+        16,
+        3,
+        3
+      ],
+      "weightOffset": 208,
+      "weightLength": 4608,
+      "weightScale": 0.003283918373228058,
+      "biasOffset": 4816,
+      "biasLength": 32
+    },
+    "conv3": {
+      "weightShape": [
+        48,
+        32,
+        3,
+        3
+      ],
+      "weightOffset": 4944,
+      "weightLength": 13824,
+      "weightScale": 0.0029638820276485654,
+      "biasOffset": 18768,
+      "biasLength": 48
+    },
+    "fc1": {
+      "weightShape": [
+        64,
+        432
+      ],
+      "weightOffset": 18960,
+      "weightLength": 27648,
+      "weightScale": 0.0031969533191891168,
+      "biasOffset": 46608,
+      "biasLength": 64
+    },
+    "fc2": {
+      "weightShape": [
+        15,
+        64
+      ],
+      "weightOffset": 46864,
+      "weightLength": 960,
+      "weightScale": 0.003451346881746307,
+      "biasOffset": 47824,
+      "biasLength": 15
+    }
+  }
+}

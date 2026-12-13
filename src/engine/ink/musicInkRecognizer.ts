@@ -8,6 +8,7 @@ import {
 } from '../../types/score';
 import { STAFF_LINE_SPACING, calculatePitchY, getElementVisualCenterX } from '../layout/geometry';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
+import { getLoadedHomusCnnModel, HomusClassName } from './homusCnn';
 
 export interface InkPoint {
   x: number;
@@ -32,7 +33,7 @@ export interface InkStaffContext {
   positionedElements: InkPositionedElement[];
 }
 
-export type RecognizedInkAction =
+export type RecognizedInkAction = (
   | {
       kind: 'note';
       duration: DurationValue;
@@ -111,7 +112,11 @@ export type RecognizedInkAction =
       noteId: string;
       targetIndex: number;
       label: string;
-    };
+    }
+) & {
+  aiConfidence?: number;
+  alternatives?: RecognizedInkAction[];
+};
 
 interface StrokeMetrics {
   minX: number;
@@ -371,9 +376,232 @@ function durationLabel(d: DurationValue): string {
       return 'Eighth Note';
     case 16:
       return '16th Note';
+    case 32:
+      return '32nd Note';
     default:
       return 'Note';
   }
+}
+
+/**
+ * Finds the true notehead anchor (x, y) across 1 or more drawn strokes so pitch placement
+ * is accurate whether the user drew stem-up, stem-down, head-first, stem-first, or 1-stroke.
+ */
+function estimateNoteheadAnchor(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  duration: DurationValue,
+  scale: number
+): { x: number; y: number } {
+  const allMinX = Math.min(...metrics.map((m) => m.minX));
+  const allMaxX = Math.max(...metrics.map((m) => m.maxX));
+  const allMinY = Math.min(...metrics.map((m) => m.minY));
+  const allMaxY = Math.max(...metrics.map((m) => m.maxY));
+  const overallCx = (allMinX + allMaxX) * 0.5;
+  const overallCy = (allMinY + allMaxY) * 0.5;
+
+  if (duration === 1) {
+    return { x: overallCx, y: overallCy };
+  }
+
+  // Multi-stroke: find the tallest stem stroke and pick the compact head stroke closest to its top or bottom
+  if (strokes.length >= 2) {
+    const stemIdx = metrics.reduce(
+      (best, m, idx) => (m.height > metrics[best].height ? idx : best),
+      0
+    );
+    const stem = metrics[stemIdx];
+    let bestHeadIdx = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < metrics.length; i++) {
+      if (i === stemIdx) continue;
+      const m = metrics[i];
+      if (!isCompactNotehead(m, scale)) continue;
+      const isRightFlag =
+        m.cx > stem.cx + 2 * scale &&
+        m.last.x > m.first.x &&
+        m.startEndDist >= m.pathLength * 0.8;
+      if (isRightFlag) continue;
+      const d = Math.min(Math.abs(m.cy - stem.minY), Math.abs(m.cy - stem.maxY));
+      if (d < bestDist) {
+        bestDist = d;
+        bestHeadIdx = i;
+      }
+    }
+    if (bestHeadIdx !== -1) {
+      return { x: metrics[bestHeadIdx].cx, y: metrics[bestHeadIdx].cy };
+    }
+  }
+
+  // Single-stroke (or combined head+stem): compare top third vs bottom third horizontal ink
+  const allPts = strokes.flatMap((s) => s.points);
+  const h = Math.max(1, allMaxY - allMinY);
+  const topPts = allPts.filter((p) => p.y <= allMinY + h * 0.38);
+  const botPts = allPts.filter((p) => p.y >= allMaxY - h * 0.38);
+  const spineX = findStemSpineX(allPts, overallCx);
+
+  const spread = (arr: InkPoint[]) =>
+    arr.length > 0 ? Math.max(...arr.map((p) => p.x)) - Math.min(...arr.map((p) => p.x)) : 0;
+  const topMinX = topPts.length > 0 ? Math.min(...topPts.map((p) => p.x)) : spineX;
+  const topMaxX = topPts.length > 0 ? Math.max(...topPts.map((p) => p.x)) : spineX;
+  const botMinX = botPts.length > 0 ? Math.min(...botPts.map((p) => p.x)) : spineX;
+
+  const topLooksLikeRightFlag =
+    topMaxX > spineX + 5 * scale &&
+    topMinX >= spineX - 2.5 * scale &&
+    botMinX < spineX - 2 * scale;
+  const headAtBottom = topLooksLikeRightFlag || spread(botPts) >= spread(topPts);
+  const headPts = headAtBottom ? botPts : topPts;
+  const headX =
+    headPts.length > 0 ? headPts.reduce((s, p) => s + p.x, 0) / headPts.length : overallCx;
+  const headY = headAtBottom ? allMaxY - 4.5 * scale : allMinY + 4.5 * scale;
+  return { x: headX, y: headY };
+}
+
+function mapHomusLabelToAction(
+  label: HomusClassName,
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  ctx: InkStaffContext
+): RecognizedInkAction | null {
+  const { centerY, scale, clef, positionedElements } = ctx;
+  const overallMinX = Math.min(...metrics.map((m) => m.minX));
+  const overallMaxX = Math.max(...metrics.map((m) => m.maxX));
+  const overallCx = (overallMinX + overallMaxX) * 0.5;
+  const overallCy =
+    (Math.min(...metrics.map((m) => m.minY)) + Math.max(...metrics.map((m) => m.maxY))) * 0.5;
+
+  const makeNote = (duration: DurationValue): RecognizedInkAction => {
+    const anchor = estimateNoteheadAnchor(strokes, metrics, duration, scale);
+    const offset = yToDiatonicOffset(anchor.y, centerY, scale);
+    const chordHit = findNearestNote(anchor.x, positionedElements, 8 * scale);
+    return {
+      kind: 'note',
+      duration,
+      diatonicOffset: offset,
+      insertIndex: findInsertIndex(anchor.x, positionedElements),
+      ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
+      label: `${chordHit ? 'Chord ' : ''}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
+    };
+  };
+
+  const makeAccidental = (accidental: AccidentalType, text: string): RecognizedInkAction => {
+    const rightNote = positionedElements.findIndex(
+      (item) => item.element.type === 'note' && item.x >= overallCx && item.x - overallCx <= 40 * scale
+    );
+    return {
+      kind: 'accidental',
+      accidental,
+      ...(rightNote !== -1 ? { targetNoteIndex: rightNote } : {}),
+      label: text,
+    };
+  };
+
+  switch (label) {
+    case 'Whole-Note':
+      return makeNote(1);
+    case 'Half-Note':
+      return makeNote(2);
+    case 'Quarter-Note':
+      return makeNote(4);
+    case 'Eighth-Note':
+      return makeNote(8);
+    case 'Sixteenth-Note':
+      return makeNote(16);
+    case 'Thirty-Two-Note':
+      return makeNote(32);
+    case 'Whole-Half-Rest':
+      return {
+        kind: 'rest',
+        duration: 2,
+        insertIndex: findInsertIndex(overallCx, positionedElements),
+        label: 'Half Rest',
+      };
+    case 'Quarter-Rest':
+      return {
+        kind: 'rest',
+        duration: 4,
+        insertIndex: findInsertIndex(overallCx, positionedElements),
+        label: 'Quarter Rest',
+      };
+    case 'Eighth-Rest':
+      return {
+        kind: 'rest',
+        duration: 8,
+        insertIndex: findInsertIndex(overallCx, positionedElements),
+        label: 'Eighth Rest',
+      };
+    case 'Sixteenth-Rest':
+      return {
+        kind: 'rest',
+        duration: 16,
+        insertIndex: findInsertIndex(overallCx, positionedElements),
+        label: '16th Rest',
+      };
+    case 'Barline':
+      return {
+        kind: 'barline',
+        insertIndex: findInsertIndex(overallCx, positionedElements),
+        label: 'Barline',
+      };
+    case 'Sharp':
+      return makeAccidental('sharp', 'Sharp (♯)');
+    case 'Flat':
+      return makeAccidental('flat', 'Flat (♭)');
+    case 'Natural':
+      return makeAccidental('natural', 'Natural (♮)');
+    case 'Dot': {
+      const nearNote = findNearestNote(overallCx, positionedElements, 20 * scale);
+      if (nearNote) {
+        return {
+          kind: 'articulation',
+          articulation: 'staccato',
+          targetIndex: nearNote.index,
+          label: 'Staccato',
+        };
+      }
+      const offset = yToDiatonicOffset(overallCy, centerY, scale);
+      return {
+        kind: 'note',
+        duration: 4,
+        diatonicOffset: offset,
+        insertIndex: findInsertIndex(overallCx, positionedElements),
+        label: `Quarter Note ${diatonicOffsetToPitchLabel(offset, clef)}`,
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+function classifyWithHomusCnn(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  ctx: InkStaffContext
+): RecognizedInkAction | null {
+  const model = getLoadedHomusCnnModel();
+  if (!model) return null;
+
+  const preds = model.predict(strokes, 3);
+  if (preds.length === 0 || preds[0].probability < 0.32) return null;
+
+  const primary = mapHomusLabelToAction(preds[0].label, strokes, metrics, ctx);
+  if (!primary) return null;
+
+  const alternatives: RecognizedInkAction[] = [];
+  for (let i = 1; i < preds.length; i++) {
+    if (preds[i].probability < 0.08) continue;
+    const alt = mapHomusLabelToAction(preds[i].label, strokes, metrics, ctx);
+    if (alt && alt.label !== primary.label) {
+      alternatives.push({ ...alt, aiConfidence: preds[i].probability });
+    }
+  }
+
+  return {
+    ...primary,
+    aiConfidence: preds[0].probability,
+    ...(alternatives.length > 0 ? { alternatives } : {}),
+  };
 }
 
 /**
@@ -640,44 +868,7 @@ export function recognizeMusicInk(
       }
     }
 
-    // 1G. Quarter Rest (vertical zig-zag inside staff with >=2 X-reversals)
-    if (
-      m.height >= 18 * scale &&
-      m.height <= 48 * scale &&
-      m.width >= 6 * scale &&
-      m.width <= 22 * scale &&
-      m.xReversals >= 2 &&
-      m.startEndDist >= 12 * scale
-    ) {
-      return {
-        kind: 'rest',
-        duration: 4,
-        insertIndex: findInsertIndex(m.cx, positionedElements),
-        label: 'Quarter Rest',
-      };
-    }
-
-    // 1H. Whole Note (closed or nearly-closed compact oval, no stem)
-    if (
-      isCompactNotehead(m, scale) &&
-      m.startEndDist <= Math.max(m.width, m.height) * 0.72 &&
-      m.pathLength >= 14 * scale &&
-      !isFilledNotehead(m, scale)
-    ) {
-      const offset = yToDiatonicOffset(m.cy, centerY, scale);
-      const chordHit = findNearestNote(m.cx, positionedElements, 8 * scale);
-      return {
-        kind: 'note',
-        duration: 1,
-        diatonicOffset: offset,
-        insertIndex: findInsertIndex(m.cx, positionedElements),
-        ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
-        label: `${chordHit ? 'Chord ' : ''}Whole Note ${diatonicOffsetToPitchLabel(offset, clef)}`,
-      };
-    }
-
-    // 1I. Short diagonal flag flick directly next to an existing note's stem -> upgrade duration (4 -> 8 -> 16)
-    // Checked BEFORE single-stroke notes so flicking a flag onto an existing note never creates a new note.
+    // 1F2. Short diagonal flag flick directly next to an existing note's stem -> upgrade duration (4 -> 8 -> 16)
     if (
       m.width >= 5 * scale &&
       m.width <= 24 * scale &&
@@ -697,6 +888,48 @@ export function recognizeMusicInk(
           label: `Flag -> ${durationLabel(nextDur)}`,
         };
       }
+    }
+
+    // 1-AI. Embedded HOMUS Deep-Learning CNN (classifies any single-stroke note, rest, barline, accidental)
+    const aiSingle = classifyWithHomusCnn(validStrokes, metrics, ctx);
+    if (aiSingle) {
+      return aiSingle;
+    }
+
+    // 1G. Quarter Rest (fallback heuristic when CNN is not loaded)
+    if (
+      m.height >= 18 * scale &&
+      m.height <= 48 * scale &&
+      m.width >= 6 * scale &&
+      m.width <= 22 * scale &&
+      m.xReversals >= 2 &&
+      m.startEndDist >= 12 * scale
+    ) {
+      return {
+        kind: 'rest',
+        duration: 4,
+        insertIndex: findInsertIndex(m.cx, positionedElements),
+        label: 'Quarter Rest',
+      };
+    }
+
+    // 1H. Whole Note (fallback heuristic when CNN is not loaded)
+    if (
+      isCompactNotehead(m, scale) &&
+      m.startEndDist <= Math.max(m.width, m.height) * 0.72 &&
+      m.pathLength >= 14 * scale &&
+      !isFilledNotehead(m, scale)
+    ) {
+      const offset = yToDiatonicOffset(m.cy, centerY, scale);
+      const chordHit = findNearestNote(m.cx, positionedElements, 8 * scale);
+      return {
+        kind: 'note',
+        duration: 1,
+        diatonicOffset: offset,
+        insertIndex: findInsertIndex(m.cx, positionedElements),
+        ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
+        label: `${chordHit ? 'Chord ' : ''}Whole Note ${diatonicOffsetToPitchLabel(offset, clef)}`,
+      };
     }
 
     // 1I2. Eighth Rest ('7' or 'y' shape inside staff: top-left -> top-right hook -> diagonal down-left)
@@ -883,6 +1116,12 @@ export function recognizeMusicInk(
         };
       }
     }
+  }
+
+  // 2-AI. Embedded HOMUS Deep-Learning CNN (classifies any multi-stroke note, rest, sharp, flat, natural)
+  const aiMulti = classifyWithHomusCnn(validStrokes, metrics, ctx);
+  if (aiMulti) {
+    return aiMulti;
   }
 
   // 2A. Sharp (#): >=2 vertical strokes + >=1 horizontal/slanted strokes

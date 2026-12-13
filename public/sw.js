@@ -1,5 +1,12 @@
 const CACHE_NAME = 'note-ation-pwa-runtime';
-const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
+const APP_SHELL = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icon.svg',
+  './models/homus-cnn.json',
+  './models/homus-cnn.bin',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
