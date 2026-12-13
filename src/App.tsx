@@ -273,11 +273,14 @@ export default function App() {
           type: 'SET_SELECTION_RANGE',
           range: { startIndex: action.startIndex, endIndex: action.endIndex + 1 },
         });
-        const hasQuarter = staff.elements
-          .slice(action.startIndex, action.endIndex + 1)
-          .some((el) => el.type === 'note' && el.duration < 8);
-        if (hasQuarter) {
-          dispatch({ type: 'BATCH_SET_DURATION', duration: 8 });
+        const spannedSlice = staff.elements.slice(action.startIndex, action.endIndex + 1);
+        if (action.forceDuration) {
+          dispatch({ type: 'BATCH_SET_DURATION', duration: action.forceDuration });
+        } else {
+          const hasQuarter = spannedSlice.some((el) => el.type === 'note' && el.duration < 8);
+          if (hasQuarter) {
+            dispatch({ type: 'BATCH_SET_DURATION', duration: 8 });
+          }
         }
         dispatch({ type: 'BATCH_TOGGLE_BEAM' });
         dispatch({ type: 'CLEAR_SELECTION' });

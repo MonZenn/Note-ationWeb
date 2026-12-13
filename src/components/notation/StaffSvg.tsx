@@ -1107,9 +1107,19 @@ export const StaffSvg: React.FC<Props> = ({
       ref={svgRef}
       width={width}
       height={staffSvgHeight}
-      className={`block cursor-crosshair overflow-visible ${isActive ? 'bg-blue-50/40 border-l-4 border-blue-600' : 'bg-white'}`}
-      onMouseDown={handleMouseDown}
-      onClick={handleClick}
+      className={`block cursor-crosshair overflow-visible select-none ${isActive ? 'bg-blue-50/40 border-l-4 border-blue-600' : 'bg-white'}`}
+      style={
+        drawMode
+          ? {
+              touchAction: stylusOnly ? 'pan-x pan-y' : 'none',
+              WebkitUserSelect: 'none',
+              userSelect: 'none',
+              WebkitTouchCallout: 'none',
+            }
+          : undefined
+      }
+      onMouseDown={drawMode ? undefined : handleMouseDown}
+      onClick={drawMode ? undefined : handleClick}
     >
       {/* Staff Lines */}
       {lines.map((l) => (

@@ -100,8 +100,9 @@ export const RibbonCanvas: React.FC<Props> = ({
   const canvasWidth = Math.max(1600, maxElements * 40 + 400, maxStaffWidth + 200);
 
   // Auto-scroll on staff editing (cursor navigation, note entry, selection)
+  // Disabled in drawMode so the canvas never jerks or scrolls underneath the user's pen/finger
   useEffect(() => {
-    if (isPlaying || playbackCursor) return;
+    if (isPlaying || playbackCursor || drawMode) return;
     const container = scrollContainerRef.current;
     if (!container) return;
 
@@ -197,7 +198,8 @@ export const RibbonCanvas: React.FC<Props> = ({
     <div
       ref={scrollContainerRef}
       data-testid="ribbon-scroll-container"
-      className="flex-1 overflow-x-auto overflow-y-auto bg-slate-200 p-6"
+      className={`flex-1 overflow-x-auto overflow-y-auto bg-slate-200 p-6 ${drawMode ? 'overscroll-none' : ''}`}
+      style={drawMode ? { overscrollBehavior: 'none', WebkitOverflowScrolling: 'touch' } : undefined}
     >
       <div className="relative flex items-stretch bg-white shadow-md p-6 rounded-lg min-w-max">
         {/* Playback Playhead Indicator */}

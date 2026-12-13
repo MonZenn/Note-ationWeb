@@ -84,6 +84,7 @@ export type RecognizedInkAction =
       kind: 'beam';
       startIndex: number;
       endIndex: number;
+      forceDuration?: DurationValue;
       label: string;
     }
   | {
@@ -266,11 +267,12 @@ function findNearestElement(
 }
 
 function isVerticalStroke(m: StrokeMetrics, scale: number): boolean {
-  return m.height >= 12 * scale && m.height >= Math.max(1, m.width) * 1.15;
+  // Forgiving of naturally tilted handwritten stems (up to ~40° slant)
+  return m.height >= 11 * scale && m.height >= Math.max(1, m.width) * 1.0;
 }
 
 function isCombinedHeadStemStroke(m: StrokeMetrics, scale: number): boolean {
-  return m.height >= 16 * scale && m.height >= Math.max(1, m.width) * 0.75 && m.width <= 34 * scale;
+  return m.height >= 15 * scale && m.height >= Math.max(1, m.width) * 0.7 && m.width <= 40 * scale;
 }
 
 function isHorizontalStroke(m: StrokeMetrics, scale: number): boolean {
@@ -282,12 +284,79 @@ function isCompactNotehead(m: StrokeMetrics, scale: number): boolean {
   return maxDim >= 3.5 * scale && maxDim <= 34 * scale && m.height <= 28 * scale && m.width <= 36 * scale;
 }
 
+function isSlashNotehead(m: StrokeMetrics, scale: number): boolean {
+  // Musicians often write fast quarter/8th noteheads as a short diagonal slash '/' or thick dash
+  const maxDim = Math.max(m.width, m.height);
+  return (
+    maxDim >= 4.5 * scale &&
+    maxDim <= 18 * scale &&
+    m.height <= 14 * scale &&
+    m.startEndDist >= m.pathLength * 0.72
+  );
+}
+
 function isFilledNotehead(m: StrokeMetrics, scale: number): boolean {
-  // Filled noteheads either have a tiny tight dot/blob OR scribbled interior path length >> oval perimeter
+  // Filled noteheads: tiny tight dot/blob, quick diagonal slash '/', OR scribbled interior
   const maxDim = Math.max(m.width, m.height);
   if (maxDim <= 8 * scale) return true;
+  if (isSlashNotehead(m, scale)) return true;
   const approxPerimeter = Math.PI * ((m.width + m.height) / 2);
   return m.pathLength > approxPerimeter * 1.45 || m.xReversals >= 3 || m.yReversals >= 3;
+}
+
+function findStemSpineX(pts: InkPoint[], fallbackX: number): number {
+  let sumX = 0;
+  let weight = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const dx = Math.abs(pts[i].x - pts[i - 1].x);
+    const dy = Math.abs(pts[i].y - pts[i - 1].y);
+    if (dy >= Math.max(2, dx * 1.4)) {
+      sumX += ((pts[i].x + pts[i - 1].x) / 2) * dy;
+      weight += dy;
+    }
+  }
+  return weight > 0 ? sumX / weight : fallbackX;
+}
+
+/**
+ * Checks whether a stem stroke ALSO has a built-in flag hook at its non-head tip
+ * (e.g., user drew the stem + flag together in one continuous stroke).
+ */
+function countBuiltInFlagsOnStem(
+  stemStroke: InkStroke,
+  stemMetrics: StrokeMetrics,
+  headAtBottom: boolean,
+  scale: number
+): number {
+  const pts = stemStroke.points;
+  if (pts.length < 3) return 0;
+  const h = Math.max(1, stemMetrics.height);
+  const spineX = findStemSpineX(pts, stemMetrics.cx);
+
+  const tipPts = headAtBottom
+    ? pts.filter((p) => p.y <= stemMetrics.minY + h * 0.45)
+    : pts.filter((p) => p.y >= stemMetrics.maxY - h * 0.45);
+  if (tipPts.length < 2) return 0;
+
+  let tipMinX = Infinity;
+  let tipMaxX = -Infinity;
+  let tipLen = 0;
+  for (let i = 0; i < tipPts.length; i++) {
+    if (tipPts[i].x < tipMinX) tipMinX = tipPts[i].x;
+    if (tipPts[i].x > tipMaxX) tipMaxX = tipPts[i].x;
+    if (i > 0) tipLen += Math.hypot(tipPts[i].x - tipPts[i - 1].x, tipPts[i].y - tipPts[i - 1].y);
+  }
+  const tipRightExt = tipMaxX - spineX;
+  const tipSpread = tipMaxX - tipMinX;
+
+  if (tipRightExt >= 6 * scale || (tipSpread >= 9 * scale && tipLen >= 11 * scale)) {
+    const tipMetrics = computeStrokeMetrics({ points: tipPts }, scale);
+    if ((tipMetrics.xReversals >= 2 || tipMetrics.yReversals >= 2) && tipLen >= 22 * scale) {
+      return 2;
+    }
+    return 1;
+  }
+  return 0;
 }
 
 function durationLabel(d: DurationValue): string {
@@ -607,64 +676,17 @@ export function recognizeMusicInk(
       };
     }
 
-    // 1I. Single-Stroke Flat (b): tall vertical downstroke followed by small loop on lower-right
-    if (
-      m.height >= 20 * scale &&
-      m.width >= 7 * scale &&
-      m.width <= 20 * scale &&
-      m.first.y < m.cy - 4 * scale &&
-      m.last.y >= m.cy - 2 * scale &&
-      m.maxX > m.first.x + 5 * scale
-    ) {
-      const rightNote = positionedElements.findIndex(
-        (item) => item.element.type === 'note' && item.x >= m.cx && item.x - m.cx <= 36 * scale
-      );
-      return {
-        kind: 'accidental',
-        accidental: 'flat',
-        ...(rightNote !== -1 ? { targetNoteIndex: rightNote } : {}),
-        label: 'Flat (♭)',
-      };
-    }
-
-    // 1J. Single-Stroke Stemmed Note (head + stem in one continuous stroke, forgiving on iPad glass)
-    if (m.height >= 16 * scale && m.width <= 38 * scale) {
-      // Determine whether the notehead cluster is at the bottom (stem up) or top (stem down)
-      const midY = m.cy;
-      const topPts = pts.filter((p) => p.y < midY);
-      const botPts = pts.filter((p) => p.y >= midY);
-      const topSpreadX =
-        topPts.length > 0 ? Math.max(...topPts.map((p) => p.x)) - Math.min(...topPts.map((p) => p.x)) : 0;
-      const botSpreadX =
-        botPts.length > 0 ? Math.max(...botPts.map((p) => p.x)) - Math.min(...botPts.map((p) => p.x)) : 0;
-
-      const headY =
-        botSpreadX >= topSpreadX
-          ? m.maxY - 4 * scale
-          : m.minY + 4 * scale;
-      const offset = yToDiatonicOffset(headY, centerY, scale);
-      const chordHit = findNearestNote(m.cx, positionedElements, 8 * scale);
-      const hasFlag = Math.min(topSpreadX, botSpreadX) >= 5 * scale || m.yReversals >= 1;
-      const duration: DurationValue = hasFlag ? 8 : 4;
-      return {
-        kind: 'note',
-        duration,
-        diatonicOffset: offset,
-        insertIndex: findInsertIndex(m.cx, positionedElements),
-        ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
-        label: `${chordHit ? 'Chord ' : ''}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
-      };
-    }
-
-    // 1K. Short diagonal flag flick directly next to an existing note's stem -> upgrade duration (4 -> 8 -> 16)
+    // 1I. Short diagonal flag flick directly next to an existing note's stem -> upgrade duration (4 -> 8 -> 16)
+    // Checked BEFORE single-stroke notes so flicking a flag onto an existing note never creates a new note.
     if (
       m.width >= 5 * scale &&
       m.width <= 24 * scale &&
       m.height >= 4 * scale &&
       m.height <= 24 * scale &&
-      m.last.x > m.first.x
+      m.last.x > m.first.x + 3 * scale &&
+      m.startEndDist >= m.pathLength * 0.72
     ) {
-      const nearNote = findNearestNote(m.first.x, positionedElements, 20 * scale);
+      const nearNote = findNearestNote(m.first.x, positionedElements, 18 * scale);
       if (nearNote && nearNote.item.element.type === 'note') {
         const curDur = (nearNote.item.element as NoteElement).duration;
         const nextDur: DurationValue = curDur <= 4 ? 8 : curDur === 8 ? 16 : 32;
@@ -675,6 +697,136 @@ export function recognizeMusicInk(
           label: `Flag -> ${durationLabel(nextDur)}`,
         };
       }
+    }
+
+    // 1I2. Eighth Rest ('7' or 'y' shape inside staff: top-left -> top-right hook -> diagonal down-left)
+    if (
+      m.height >= 12 * scale &&
+      m.height <= 36 * scale &&
+      m.width >= 6 * scale &&
+      m.width <= 22 * scale &&
+      Math.abs(m.cy - centerY) <= 18 * scale &&
+      m.first.y <= m.minY + m.height * 0.35 &&
+      m.last.y >= m.maxY - m.height * 0.25 &&
+      m.first.x < m.maxX - 4 * scale &&
+      m.last.x < m.maxX - 4 * scale &&
+      m.xReversals === 1 &&
+      m.yReversals === 0 &&
+      !findNearestNote(m.cx, positionedElements, 10 * scale)
+    ) {
+      return {
+        kind: 'rest',
+        duration: 8,
+        insertIndex: findInsertIndex(m.cx, positionedElements),
+        label: 'Eighth Rest',
+      };
+    }
+
+    // 1J. Single-Stroke Flat (b): straight vertical spine strictly on the LEFT + lower-right belly loop
+    // Guarded so 'd' (head on left of stem) and 'p'/'q' (head at top) notes are NEVER misclassified as Flat!
+    if (
+      m.height >= 20 * scale &&
+      m.width >= 7 * scale &&
+      m.width <= 20 * scale &&
+      m.first.y < m.cy - 4 * scale &&
+      m.first.x <= m.minX + 4.5 * scale &&
+      m.last.y >= m.cy - 2 * scale &&
+      m.maxX > m.first.x + 6 * scale
+    ) {
+      const topPts = pts.filter((p) => p.y < m.minY + m.height * 0.35);
+      const topSpread =
+        topPts.length > 0 ? Math.max(...topPts.map((p) => p.x)) - Math.min(...topPts.map((p) => p.x)) : 0;
+      const rightNote = positionedElements.findIndex(
+        (item) => item.element.type === 'note' && item.x >= m.cx && item.x - m.cx <= 38 * scale
+      );
+      if (topSpread < 5.5 * scale && (rightNote !== -1 || m.last.x <= m.first.x + 6 * scale)) {
+        return {
+          kind: 'accidental',
+          accidental: 'flat',
+          ...(rightNote !== -1 ? { targetNoteIndex: rightNote } : {}),
+          label: 'Flat (♭)',
+        };
+      }
+    }
+
+    // 1K. Single-Stroke Stemmed Note (supports 'd', 'p', 'q', slash+stem, hollow loop+stem, and 1-stroke 8th/16th!)
+    if (m.height >= 15 * scale && m.width <= 42 * scale) {
+      const h = Math.max(1, m.height);
+      const topPts = pts.filter((p) => p.y <= m.minY + h * 0.38);
+      const midPts = pts.filter((p) => p.y > m.minY + h * 0.3 && p.y < m.maxY - h * 0.3);
+      const botPts = pts.filter((p) => p.y >= m.maxY - h * 0.38);
+
+      const spreadOf = (arr: InkPoint[]) =>
+        arr.length > 0 ? Math.max(...arr.map((p) => p.x)) - Math.min(...arr.map((p) => p.x)) : 0;
+      const lenOf = (arr: InkPoint[]) => {
+        let len = 0;
+        for (let i = 1; i < arr.length; i++) {
+          len += Math.hypot(arr[i].x - arr[i - 1].x, arr[i].y - arr[i - 1].y);
+        }
+        return len;
+      };
+
+      const topSpreadX = spreadOf(topPts);
+      const botSpreadX = spreadOf(botPts);
+      const topLen = lenOf(topPts);
+      const botLen = lenOf(botPts);
+
+      const spineX = findStemSpineX(pts, m.cx);
+      const topMinX = topPts.length > 0 ? Math.min(...topPts.map((p) => p.x)) : spineX;
+      const topMaxX = topPts.length > 0 ? Math.max(...topPts.map((p) => p.x)) : spineX;
+      const botMinX = botPts.length > 0 ? Math.min(...botPts.map((p) => p.x)) : spineX;
+
+      // Detect classic stem-up 8th/16th where bottom has head on/left of stem and top has rightward flag hook
+      const topLooksLikeRightFlag =
+        topMaxX > spineX + 5 * scale &&
+        topMinX >= spineX - 2.5 * scale &&
+        botMinX < spineX - 2 * scale;
+
+      // Whichever end has more horizontal ink/spread is the notehead (unless top is clearly a rightward flag)
+      const headAtBottom =
+        topLooksLikeRightFlag || botSpreadX + botLen * 0.15 >= topSpreadX + topLen * 0.15;
+      const headPts = headAtBottom ? botPts : topPts;
+      const headY = headAtBottom ? m.maxY - 4.5 * scale : m.minY + 4.5 * scale;
+      const offset = yToDiatonicOffset(headY, centerY, scale);
+      const headCx =
+        headPts.length > 0 ? headPts.reduce((s, p) => s + p.x, 0) / headPts.length : m.cx;
+
+      // Count built-in flag hooks ONLY at the stem tip (opposite end from the notehead)
+      const builtInFlags = countBuiltInFlagsOnStem(validStrokes[0], m, headAtBottom, scale);
+
+      let duration: DurationValue;
+      if (builtInFlags >= 2) {
+        duration = 16;
+      } else if (builtInFlags === 1) {
+        duration = 8;
+      } else {
+        // Distinguish hollow half-note loop ('d'/'p' with clean open oval) vs filled/slash quarter note
+        const headMetrics = headPts.length >= 4 ? computeStrokeMetrics({ points: headPts }, scale) : null;
+        const headApproxPerim = headMetrics
+          ? Math.PI * ((headMetrics.width + headMetrics.height) / 2)
+          : 0;
+        const isHollowSingleStrokeHead =
+          headMetrics !== null &&
+          headMetrics.width >= 7.5 * scale &&
+          headMetrics.height >= 5.5 * scale &&
+          headMetrics.pathLength >= 15 * scale &&
+          headMetrics.pathLength <= headApproxPerim * 1.45 &&
+          headMetrics.xReversals <= 2 &&
+          headMetrics.yReversals <= 3 &&
+          headMetrics.startEndDist <= Math.max(headMetrics.width, headMetrics.height) * 0.85 &&
+          (midPts.length > 0 ? headMetrics.width > spreadOf(midPts) * 1.3 : true);
+        duration = isHollowSingleStrokeHead ? 2 : 4;
+      }
+
+      const chordHit = findNearestNote(headCx, positionedElements, 8 * scale);
+      return {
+        kind: 'note',
+        duration,
+        diatonicOffset: offset,
+        insertIndex: findInsertIndex(headCx, positionedElements),
+        ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
+        label: `${chordHit ? 'Chord ' : ''}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
+      };
     }
 
     // 1L. Forgiving Fallback: compact filled dot/blob drawn on the staff -> Quarter Note at that pitch
@@ -705,6 +857,33 @@ export function recognizeMusicInk(
     if (isVerticalStroke(m, scale)) verticalIndices.push(idx);
     else if (isHorizontalStroke(m, scale)) horizontalIndices.push(idx);
   });
+
+  // 2A0. Double Beam (2 horizontal strokes across 2+ notes -> 16th-note beam)
+  if (validStrokes.length === 2 && horizontalIndices.length === 2) {
+    const m0 = metrics[0];
+    const m1 = metrics[1];
+    if (m0.width >= 24 * scale && m1.width >= 24 * scale) {
+      const spanMinX = Math.min(m0.minX, m1.minX);
+      const spanMaxX = Math.max(m0.maxX, m1.maxX);
+      const spannedNotes = positionedElements
+        .map((item, idx) => ({ item, idx, cx: getElementVisualCenterX(item.element, item.x) }))
+        .filter(
+          (entry) =>
+            entry.item.element.type === 'note' &&
+            entry.cx >= spanMinX - 14 * scale &&
+            entry.cx <= spanMaxX + 14 * scale
+        );
+      if (spannedNotes.length >= 2) {
+        return {
+          kind: 'beam',
+          startIndex: spannedNotes[0].idx,
+          endIndex: spannedNotes[spannedNotes.length - 1].idx,
+          forceDuration: 16,
+          label: 'Double Beam (16th)',
+        };
+      }
+    }
+  }
 
   // 2A. Sharp (#): >=2 vertical strokes + >=1 horizontal/slanted strokes
   if (validStrokes.length >= 3 && verticalIndices.length >= 2 && horizontalIndices.length >= 1) {
@@ -745,19 +924,22 @@ export function recognizeMusicInk(
     const stem = metrics[stemIdx];
     const otherIndices = metrics.map((_, i) => i).filter((i) => i !== stemIdx);
 
-    // Find notehead candidate among remaining strokes (compact closed/curved head near top or bottom of stem;
-    // exclude straight diagonal flag flicks so combined head+stem + flag(s) falls through to 2D)
+    // Find notehead candidate among remaining strokes (compact closed/curved head OR quick diagonal slash '/'
+    // near top or bottom of a clean stem; exclude flag flicks when the vertical stroke already has a combined head)
+    const stemLooksPure = stem.width <= 10 * scale && stem.xReversals <= 1;
     let headIdx = -1;
     let bestHeadScore = Infinity;
     for (const idx of otherIndices) {
       const m = metrics[idx];
       if (!isCompactNotehead(m, scale)) continue;
-      const isStraightDiagonalFlag =
+      const isRightwardFlagFlick =
         m.width >= 6 * scale &&
         m.height >= 4 * scale &&
         m.startEndDist >= m.pathLength * 0.85 &&
-        m.last.x > m.first.x;
-      if (isStraightDiagonalFlag) continue;
+        m.last.x > m.first.x &&
+        m.cx > stem.cx + 1 * scale &&
+        (!stemLooksPure || m.last.y > m.first.y);
+      if (isRightwardFlagFlick) continue;
       const distToTop = Math.abs(m.cy - stem.minY);
       const distToBot = Math.abs(m.cy - stem.maxY);
       const endDist = Math.min(distToTop, distToBot);
@@ -788,17 +970,20 @@ export function recognizeMusicInk(
         };
       }
 
-      // Count flag strokes anywhere near the stem (very forgiving for hand-drawn 8th/16th flags)
+      // Count separate flag strokes + any built-in flag drawn continuously at the stem tip
+      const headAtBottom = Math.abs(head.cy - stem.maxY) <= Math.abs(head.cy - stem.minY);
+      const builtInFlags = countBuiltInFlagsOnStem(validStrokes[stemIdx], stem, headAtBottom, scale);
       const flagIndices = otherIndices.filter((idx) => {
         if (idx === headIdx) return false;
         const m = metrics[idx];
         return Math.abs(m.cx - stem.cx) <= 32 * scale;
       });
+      const totalFlags = flagIndices.length + builtInFlags;
 
       let duration: DurationValue;
-      if (flagIndices.length >= 2) {
+      if (totalFlags >= 2) {
         duration = 16;
-      } else if (flagIndices.length === 1) {
+      } else if (totalFlags === 1) {
         duration = 8;
       } else {
         duration = isFilledNotehead(head, scale) ? 4 : 2;

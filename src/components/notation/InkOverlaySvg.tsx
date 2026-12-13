@@ -74,11 +74,12 @@ export const InkOverlaySvg: React.FC<Props> = ({
   const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rectRef = useRef<SVGRectElement>(null);
   const moveDragRef = useRef<{
-    startX: number;
-    startY: number;
+    startClientX: number;
+    startClientY: number;
     lastStepX: number;
     lastStepY: number;
     touchedIndex?: number;
+    selectionLocked: boolean;
   } | null>(null);
 
   const clearCommitTimer = () => {
@@ -91,6 +92,25 @@ export const InkOverlaySvg: React.FC<Props> = ({
   useEffect(() => {
     return () => clearCommitTimer();
   }, []);
+
+  // Block native iPadOS / Safari single-finger scroll & rubber-band bounce on the ink surface
+  // while keeping 2-finger pinch/scroll and Stylus-Only 1-finger panning intact.
+  useEffect(() => {
+    const el = rectRef.current;
+    if (!el) return;
+    const handleTouch = (ev: TouchEvent) => {
+      if (stylusOnly) return;
+      if (ev.touches.length === 1) {
+        ev.preventDefault();
+      }
+    };
+    el.addEventListener('touchstart', handleTouch, { passive: false });
+    el.addEventListener('touchmove', handleTouch, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', handleTouch);
+      el.removeEventListener('touchmove', handleTouch);
+    };
+  }, [stylusOnly]);
 
   const getLocalPoint = (e: React.PointerEvent<SVGRectElement>): InkPoint => {
     const rect = rectRef.current?.getBoundingClientRect();
@@ -155,9 +175,9 @@ export const InkOverlaySvg: React.FC<Props> = ({
     const pt = getLocalPoint(e);
 
     if (drawTool === 'move') {
-      // Find touched element if any (used when no range is pre-selected)
+      // Find touched element if any (used once to lock selection when no range is pre-selected)
       let touchedIdx: number | undefined;
-      let bestDist = 22 * scale;
+      let bestDist = 26 * scale;
       positionedElements.forEach((item, idx) => {
         const cx = getElementVisualCenterX(item.element, item.x);
         const dist = Math.abs(pt.x - cx);
@@ -167,11 +187,12 @@ export const InkOverlaySvg: React.FC<Props> = ({
         }
       });
       moveDragRef.current = {
-        startX: pt.x,
-        startY: pt.y,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
         lastStepX: 0,
         lastStepY: 0,
         touchedIndex: touchedIdx,
+        selectionLocked: false,
       };
       setMoveDragBadge({ x: pt.x, y: pt.y, totalDeltaY: 0, totalDeltaX: 0 });
       setActiveStroke(null);
@@ -202,24 +223,34 @@ export const InkOverlaySvg: React.FC<Props> = ({
     const pt = getLocalPoint(e);
 
     if (drawTool === 'move' && moveDragRef.current) {
-      const stepPxY = 5 * scale;
-      const stepPxX = 28 * scale;
-      const totalStepY = Math.round((moveDragRef.current.startY - pt.y) / stepPxY);
-      const totalStepX = Math.round((pt.x - moveDragRef.current.startX) / stepPxX);
+      // Use viewport-stable clientX/clientY so layout shifts never cause coordinate oscillation
+      const dx = e.clientX - moveDragRef.current.startClientX;
+      const dy = moveDragRef.current.startClientY - e.clientY;
+      const stepPxY = 7 * scale;
+      const stepPxX = 30 * scale;
+
+      const totalStepY = Math.round(dy / stepPxY);
+      // Require a small 14px horizontal breakaway before shifting horizontally so pitch drags stay steady
+      const totalStepX = Math.abs(dx) < 14 * scale ? 0 : Math.round(dx / stepPxX);
+
+      const initialTouch = moveDragRef.current.selectionLocked ? undefined : moveDragRef.current.touchedIndex;
 
       const incY = totalStepY - moveDragRef.current.lastStepY;
       if (incY !== 0) {
         moveDragRef.current.lastStepY = totalStepY;
-        onMovePitchDrag?.(incY, moveDragRef.current.touchedIndex);
+        moveDragRef.current.selectionLocked = true;
+        onMovePitchDrag?.(incY, initialTouch);
       }
 
       const incX = totalStepX - moveDragRef.current.lastStepX;
       if (incX !== 0) {
         moveDragRef.current.lastStepX = totalStepX;
+        const touchForX = moveDragRef.current.selectionLocked ? undefined : moveDragRef.current.touchedIndex;
+        moveDragRef.current.selectionLocked = true;
         const dir: -1 | 1 = incX > 0 ? 1 : -1;
         const steps = Math.abs(incX);
         for (let i = 0; i < steps; i++) {
-          onMoveHorizontalDrag?.(dir, moveDragRef.current.touchedIndex);
+          onMoveHorizontalDrag?.(dir, i === 0 ? touchForX : undefined);
         }
       }
 
@@ -429,7 +460,13 @@ export const InkOverlaySvg: React.FC<Props> = ({
         width={width}
         height={height}
         fill="transparent"
-        style={{ touchAction: stylusOnly ? 'pan-x pan-y' : 'none', cursor: 'crosshair' }}
+        style={{
+          touchAction: stylusOnly ? 'pan-x pan-y' : 'none',
+          cursor: drawTool === 'move' ? 'grab' : 'crosshair',
+          WebkitUserSelect: 'none',
+          userSelect: 'none',
+          WebkitTouchCallout: 'none',
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
