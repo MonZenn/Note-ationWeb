@@ -37,6 +37,7 @@ export type RecognizedInkAction = (
   | {
       kind: 'note';
       duration: DurationValue;
+      dots?: number;
       diatonicOffset: number;
       insertIndex: number;
       chordTargetIndex?: number;
@@ -45,6 +46,7 @@ export type RecognizedInkAction = (
   | {
       kind: 'rest';
       duration: DurationValue;
+      dots?: number;
       insertIndex: number;
       label: string;
     }
@@ -652,12 +654,76 @@ function analyzeNoteFlagStructure(
   return { explicitFlags, builtInFlags, hasStem: true };
 }
 
+function extractDrawnAugmentationDots(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  scale: number
+): { bodyStrokes: InkStroke[]; bodyMetrics: StrokeMetrics[]; dotCount: number } {
+  if (strokes.length < 2) {
+    return { bodyStrokes: strokes, bodyMetrics: metrics, dotCount: 0 };
+  }
+
+  // Find candidate tiny dot strokes (small tap/dot, NOT a flag or head oval)
+  const tinyIndices: number[] = [];
+  const mainIndices: number[] = [];
+  metrics.forEach((m, idx) => {
+    const maxDim = Math.max(m.width, m.height);
+    if (maxDim <= 7.5 * scale && m.pathLength <= 22 * scale) {
+      tinyIndices.push(idx);
+    } else {
+      mainIndices.push(idx);
+    }
+  });
+
+  if (tinyIndices.length === 0 || mainIndices.length === 0) {
+    return { bodyStrokes: strokes, bodyMetrics: metrics, dotCount: 0 };
+  }
+
+  // Reference body X/Y from the non-tiny strokes (stem/notehead/rest)
+  const mainMinX = Math.min(...mainIndices.map((i) => metrics[i].minX));
+  const mainMaxX = Math.max(...mainIndices.map((i) => metrics[i].maxX));
+  const mainMinY = Math.min(...mainIndices.map((i) => metrics[i].minY));
+  const mainMaxY = Math.max(...mainIndices.map((i) => metrics[i].maxY));
+  const mainCx = (mainMinX + mainMaxX) * 0.5;
+
+  // An augmentation dot sits strictly to the RIGHT of the notehead/stem center and within its vertical span
+  const dotIdxSet = new Set<number>();
+  for (const idx of tinyIndices) {
+    const m = metrics[idx];
+    const isRightOfBody = m.cx >= mainCx + 3.5 * scale && m.cx <= mainMaxX + 26 * scale;
+    const isWithinVerticalBand = m.cy >= mainMinY - 6 * scale && m.cy <= mainMaxY + 6 * scale;
+    if (isRightOfBody && isWithinVerticalBand) {
+      dotIdxSet.add(idx);
+    }
+  }
+
+  if (dotIdxSet.size === 0 || dotIdxSet.size >= strokes.length) {
+    return { bodyStrokes: strokes, bodyMetrics: metrics, dotCount: 0 };
+  }
+
+  const bodyStrokes: InkStroke[] = [];
+  const bodyMetrics: StrokeMetrics[] = [];
+  strokes.forEach((s, idx) => {
+    if (!dotIdxSet.has(idx)) {
+      bodyStrokes.push(s);
+      bodyMetrics.push(metrics[idx]);
+    }
+  });
+
+  return {
+    bodyStrokes,
+    bodyMetrics,
+    dotCount: Math.min(2, dotIdxSet.size),
+  };
+}
+
 function mapHomusLabelToAction(
   label: HomusClassName,
   strokes: InkStroke[],
   metrics: StrokeMetrics[],
   ctx: InkStaffContext,
-  ledgerInfo?: { ledgerLines: StrokeMetrics[]; side: 'above' | 'below' | null }
+  ledgerInfo?: { ledgerLines: StrokeMetrics[]; side: 'above' | 'below' | null },
+  dotCount: number = 0
 ): RecognizedInkAction | null {
   const { centerY, scale, clef, positionedElements } = ctx;
   const overallMinX = Math.min(...metrics.map((m) => m.minX));
@@ -665,6 +731,8 @@ function mapHomusLabelToAction(
   const overallCx = (overallMinX + overallMaxX) * 0.5;
   const overallCy =
     (Math.min(...metrics.map((m) => m.minY)) + Math.max(...metrics.map((m) => m.maxY))) * 0.5;
+
+  const dotPrefix = dotCount >= 2 ? 'Double-Dotted ' : dotCount === 1 ? 'Dotted ' : '';
 
   const makeNote = (duration: DurationValue): RecognizedInkAction => {
     const anchor = estimateNoteheadAnchor(strokes, metrics, duration, scale);
@@ -676,10 +744,11 @@ function mapHomusLabelToAction(
     return {
       kind: 'note',
       duration,
+      ...(dotCount > 0 ? { dots: dotCount } : {}),
       diatonicOffset: offset,
       insertIndex: findInsertIndex(anchor.x, positionedElements),
       ...(chordHit ? { chordTargetIndex: chordHit.index } : {}),
-      label: `${chordHit ? 'Chord ' : ''}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
+      label: `${chordHit ? 'Chord ' : ''}${dotPrefix}${durationLabel(duration)} ${diatonicOffsetToPitchLabel(offset, clef)}`,
     };
   };
 
@@ -712,29 +781,33 @@ function mapHomusLabelToAction(
       return {
         kind: 'rest',
         duration: 2,
+        ...(dotCount > 0 ? { dots: dotCount } : {}),
         insertIndex: findInsertIndex(overallCx, positionedElements),
-        label: 'Half Rest',
+        label: `${dotPrefix}Half Rest`,
       };
     case 'Quarter-Rest':
       return {
         kind: 'rest',
         duration: 4,
+        ...(dotCount > 0 ? { dots: dotCount } : {}),
         insertIndex: findInsertIndex(overallCx, positionedElements),
-        label: 'Quarter Rest',
+        label: `${dotPrefix}Quarter Rest`,
       };
     case 'Eighth-Rest':
       return {
         kind: 'rest',
         duration: 8,
+        ...(dotCount > 0 ? { dots: dotCount } : {}),
         insertIndex: findInsertIndex(overallCx, positionedElements),
-        label: 'Eighth Rest',
+        label: `${dotPrefix}Eighth Rest`,
       };
     case 'Sixteenth-Rest':
       return {
         kind: 'rest',
         duration: 16,
+        ...(dotCount > 0 ? { dots: dotCount } : {}),
         insertIndex: findInsertIndex(overallCx, positionedElements),
-        label: '16th Rest',
+        label: `${dotPrefix}16th Rest`,
       };
     case 'Barline':
       return {
@@ -787,13 +860,18 @@ function classifyWithHomusCnn(
   const model = getLoadedHomusCnnModel();
   if (!model) return null;
 
-  // Strip drawn ledger lines above/below the staff before CNN classification
-  const { noteStrokes, noteMetrics, ledgerLines, side } = extractDrawnLedgerLines(
-    strokes,
-    metrics,
-    ctx.centerY,
-    ctx.scale
-  );
+  // Strip drawn ledger lines above/below the staff AND trailing augmentation dots before CNN classification
+  const {
+    noteStrokes: afterLedgers,
+    noteMetrics: afterLedgerMetrics,
+    ledgerLines,
+    side,
+  } = extractDrawnLedgerLines(strokes, metrics, ctx.centerY, ctx.scale);
+  const {
+    bodyStrokes: noteStrokes,
+    bodyMetrics: noteMetrics,
+    dotCount,
+  } = extractDrawnAugmentationDots(afterLedgers, afterLedgerMetrics, ctx.scale);
   const ledgerInfo = side && ledgerLines.length > 0 ? { ledgerLines, side } : undefined;
 
   const preds = model.predict(noteStrokes, 4);
@@ -851,7 +929,8 @@ function classifyWithHomusCnn(
     noteStrokes,
     noteMetrics,
     ctx,
-    ledgerInfo
+    ledgerInfo,
+    dotCount
   );
   if (!primary) return null;
 
@@ -863,7 +942,8 @@ function classifyWithHomusCnn(
       noteStrokes,
       noteMetrics,
       ctx,
-      ledgerInfo
+      ledgerInfo,
+      dotCount
     );
     if (alt && alt.label !== primary.label) {
       alternatives.push({ ...alt, aiConfidence: orderedLabels[i].probability });
@@ -1397,6 +1477,22 @@ export function recognizeMusicInk(
     return aiMulti;
   }
 
+  // 2-Dot Fallback (when CNN is not loaded): strip drawn augmentation dot(s) to the right of a note/rest
+  const dotExtracted = extractDrawnAugmentationDots(validStrokes, metrics, scale);
+  if (dotExtracted.dotCount > 0) {
+    const inner = recognizeMusicInk(dotExtracted.bodyStrokes, ctx);
+    if (inner && (inner.kind === 'note' || inner.kind === 'rest')) {
+      const dotPrefix = dotExtracted.dotCount >= 2 ? 'Double-Dotted ' : 'Dotted ';
+      return {
+        ...inner,
+        dots: dotExtracted.dotCount,
+        label: inner.label.startsWith('Dotted ') || inner.label.startsWith('Double-Dotted ')
+          ? inner.label
+          : `${dotPrefix}${inner.label}`,
+      };
+    }
+  }
+
   // 2-Ledger Fallback (when CNN is not loaded): strip drawn ledger lines, classify note, and snap pitch to ledger count
   const ledgerExtracted = extractDrawnLedgerLines(validStrokes, metrics, centerY, scale);
   if (ledgerExtracted.side && ledgerExtracted.ledgerLines.length > 0) {
@@ -1584,4 +1680,67 @@ export function recognizeMusicInk(
   }
 
   return null;
+}
+
+/**
+ * Splits a multi-element batch of strokes horizontally into independent left-to-right symbol
+ * clusters (so the user can draw several notes/rests/barlines rapidly in one continuous flow),
+ * while preserving multi-note spanners like double beams.
+ */
+export function recognizeMusicInkBatch(
+  strokes: InkStroke[],
+  ctx: InkStaffContext
+): RecognizedInkAction[] {
+  const validStrokes = strokes.filter((s) => s.points && s.points.length > 0);
+  if (validStrokes.length === 0) return [];
+  if (validStrokes.length === 1) {
+    const single = recognizeMusicInk(validStrokes, ctx);
+    return single ? [single] : [];
+  }
+
+  const { scale } = ctx;
+  const metrics = validStrokes.map((s) => computeStrokeMetrics(s, scale));
+
+  // If the batch is a double beam across 2+ existing notes, keep it together
+  if (
+    validStrokes.length === 2 &&
+    metrics.every((m) => isHorizontalStroke(m, scale) && m.width >= 24 * scale)
+  ) {
+    const beam = recognizeMusicInk(validStrokes, ctx);
+    if (beam && beam.kind === 'beam') return [beam];
+  }
+
+  // Sort strokes left-to-right by minX and cluster horizontally overlapping/adjacent strokes
+  const order = validStrokes.map((_, idx) => idx).sort((a, b) => metrics[a].minX - metrics[b].minX);
+  const gapThreshold = 14 * scale;
+
+  const clusters: InkStroke[][] = [];
+  let currentCluster: InkStroke[] = [validStrokes[order[0]]];
+  let clusterMaxX = metrics[order[0]].maxX;
+
+  for (let i = 1; i < order.length; i++) {
+    const idx = order[i];
+    const m = metrics[idx];
+    if (m.minX <= clusterMaxX + gapThreshold) {
+      currentCluster.push(validStrokes[idx]);
+      if (m.maxX > clusterMaxX) clusterMaxX = m.maxX;
+    } else {
+      clusters.push(currentCluster);
+      currentCluster = [validStrokes[idx]];
+      clusterMaxX = m.maxX;
+    }
+  }
+  clusters.push(currentCluster);
+
+  if (clusters.length === 1) {
+    const res = recognizeMusicInk(validStrokes, ctx);
+    return res ? [res] : [];
+  }
+
+  const actions: RecognizedInkAction[] = [];
+  for (const cluster of clusters) {
+    const res = recognizeMusicInk(cluster, ctx);
+    if (res) actions.push(res);
+  }
+  return actions;
 }

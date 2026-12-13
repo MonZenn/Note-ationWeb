@@ -197,7 +197,7 @@ export default function App() {
               id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               type: 'note',
               duration: action.duration,
-              dots: 0,
+              dots: action.dots ?? 0,
               pitches: [{ diatonicOffset: action.diatonicOffset, accidental: entryState.accidental }],
               stemDirection: 'auto',
               ...(entryState.notehead ? { notehead: entryState.notehead } : {}),
@@ -226,7 +226,7 @@ export default function App() {
             id: `rest-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             type: 'rest',
             duration: action.duration,
-            dots: 0,
+            dots: action.dots ?? 0,
           },
         });
         showInkFeedback(action.label, false, { staffIndex, alternatives: action.alternatives });

@@ -7,7 +7,7 @@ import {
   InkStroke,
   InkStaffContext,
   RecognizedInkAction,
-  recognizeMusicInk,
+  recognizeMusicInkBatch,
   shouldCommitImmediately,
   yToDiatonicOffset,
   diatonicOffsetToPitchLabel,
@@ -135,9 +135,24 @@ export const InkOverlaySvg: React.FC<Props> = ({
       clef,
       positionedElements,
     };
-    const result = recognizeMusicInk(batch, ctx);
-    if (result) {
-      onRecognized(result);
+    const results = recognizeMusicInkBatch(batch, ctx);
+    if (results.length > 0) {
+      let insertedShift = 0;
+      for (const action of results) {
+        if (
+          (action.kind === 'note' && action.chordTargetIndex === undefined) ||
+          action.kind === 'rest' ||
+          action.kind === 'barline'
+        ) {
+          onRecognized({
+            ...action,
+            insertIndex: action.insertIndex + insertedShift,
+          });
+          insertedShift++;
+        } else {
+          onRecognized(action);
+        }
+      }
     } else {
       onUnrecognized?.();
     }
@@ -173,6 +188,23 @@ export const InkOverlaySvg: React.FC<Props> = ({
 
     activePointerIdRef.current = e.pointerId;
     const pt = getLocalPoint(e);
+
+    // Rapid multi-element entry: if the user starts drawing a new symbol horizontally away
+    // from the pending strokes, immediately commit the previous symbol so they never have to pause!
+    if (drawTool === 'ink' && strokesRef.current.length > 0) {
+      let pMinX = Infinity;
+      let pMaxX = -Infinity;
+      for (const s of strokesRef.current) {
+        for (const p of s.points) {
+          if (p.x < pMinX) pMinX = p.x;
+          if (p.x > pMaxX) pMaxX = p.x;
+        }
+      }
+      const jumpMargin = 30 * scale;
+      if (pt.x < pMinX - jumpMargin || pt.x > pMaxX + jumpMargin) {
+        commitBatch(strokesRef.current);
+      }
+    }
 
     if (drawTool === 'move') {
       // Find touched element if any (used once to lock selection when no range is pre-selected)
