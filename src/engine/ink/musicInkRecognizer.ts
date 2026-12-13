@@ -777,14 +777,17 @@ function mapHomusLabelToAction(
       return makeNote(16);
     case 'Thirty-Two-Note':
       return makeNote(32);
-    case 'Whole-Half-Rest':
+    case 'Whole-Half-Rest': {
+      // Whole rest hangs from line 4 (above centerY - 2.5*scale); Half rest sits on line 3
+      const isWholeRest = overallCy < centerY - 2.5 * scale;
       return {
         kind: 'rest',
-        duration: 2,
+        duration: isWholeRest ? 1 : 2,
         ...(dotCount > 0 ? { dots: dotCount } : {}),
         insertIndex: findInsertIndex(overallCx, positionedElements),
-        label: `${dotPrefix}Half Rest`,
+        label: `${dotPrefix}${isWholeRest ? 'Whole Rest' : 'Half Rest'}`,
       };
+    }
     case 'Quarter-Rest':
       return {
         kind: 'rest',
@@ -884,11 +887,9 @@ function classifyWithHomusCnn(
     probability: p.probability,
   }));
 
-  const isStemmedCandidate =
-    STEMMED_NOTE_LABELS.has(orderedLabels[0].label) ||
-    (orderedLabels.length > 1 &&
-      STEMMED_NOTE_LABELS.has(orderedLabels[1].label) &&
-      orderedLabels[1].probability >= 0.15);
+  // Only apply note flag-count fusion when the CNN's #1 prediction is already a stemmed note
+  // (never let a #2 note candidate hijack a #1 Rest or Accidental prediction!)
+  const isStemmedCandidate = STEMMED_NOTE_LABELS.has(orderedLabels[0].label);
 
   if (isStemmedCandidate) {
     const { explicitFlags, builtInFlags, hasStem } = analyzeNoteFlagStructure(
@@ -1212,11 +1213,12 @@ export function recognizeMusicInk(
         };
       }
       if (Math.abs(m.cy - centerY) <= 14 * scale) {
+        const isWholeRest = m.cy < centerY - 2.5 * scale;
         return {
           kind: 'rest',
-          duration: 2,
+          duration: isWholeRest ? 1 : 2,
           insertIndex: findInsertIndex(m.cx, positionedElements),
-          label: 'Half Rest',
+          label: isWholeRest ? 'Whole Rest' : 'Half Rest',
         };
       }
     }

@@ -28,7 +28,7 @@
       ],
       "weightOffset": 0,
       "weightLength": 144,
-      "weightScale": 0.03194389944001445,
+      "weightScale": 0.0332000950190026,
       "biasOffset": 144,
       "biasLength": 16
     },
@@ -41,7 +41,7 @@
       ],
       "weightOffset": 208,
       "weightLength": 4608,
-      "weightScale": 0.0035572394611328604,
+      "weightScale": 0.0030862050732289713,
       "biasOffset": 4816,
       "biasLength": 32
     },
@@ -54,7 +54,7 @@
       ],
       "weightOffset": 4944,
       "weightLength": 13824,
-      "weightScale": 0.002552558117964136,
+      "weightScale": 0.003419475761924203,
       "biasOffset": 18768,
       "biasLength": 48
     },
@@ -65,7 +65,7 @@
       ],
       "weightOffset": 18960,
       "weightLength": 27648,
-      "weightScale": 0.0023493909929681012,
+      "weightScale": 0.0023335539919184887,
       "biasOffset": 46608,
       "biasLength": 64
     },
@@ -76,7 +76,7 @@
       ],
       "weightOffset": 46864,
       "weightLength": 896,
-      "weightScale": 0.002524513897933359,
+      "weightScale": 0.0026001650986708993,
       "biasOffset": 47760,
       "biasLength": 14
     }
