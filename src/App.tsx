@@ -290,7 +290,8 @@ export default function App() {
         break;
       }
       case 'tie': {
-        dispatch({ type: 'SET_CURSOR_INDEX', index: action.targetIndex + 1 });
+        dispatch({ type: 'CLEAR_SELECTION' });
+        dispatch({ type: 'SET_CURSOR_INDEX', index: action.targetIndex });
         dispatch({ type: 'TOGGLE_NOTE_ATTRIBUTE', attribute: 'tieOut' });
         showInkFeedback(action.label);
         break;
