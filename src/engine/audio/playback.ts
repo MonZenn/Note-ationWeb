@@ -1,4 +1,4 @@
-import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType } from '../../types/score';
+import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType, ClefType } from '../../types/score';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
 import { parseChordToMidi } from '../../utils/chordUtils';
 import { playTone, stopAllGlissando } from './synth';
@@ -643,6 +643,21 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
     let currentStaffInstrument: InstrumentType = staff.instrument || 'piano';
     const measures = staffMeasures[staffIndex] || [];
 
+    // Precompute the active key signature and clef entering each measure linearly,
+    // so repeating/jumping backwards (e.g. from Bb Major back to D Major) restores the right key & clef!
+    const measureInitialKey: number[] = [];
+    const measureInitialClef: ClefType[] = [];
+    let scanKey = 0;
+    let scanClef: ClefType = staff.initialClef;
+    for (let m = 0; m < measures.length; m++) {
+      measureInitialKey.push(scanKey);
+      measureInitialClef.push(scanClef);
+      for (const item of measures[m].elements) {
+        if (item.element.type === 'key') scanKey = item.element.accidentalsCount;
+        else if (item.element.type === 'clef') scanClef = item.element.clefType;
+      }
+    }
+
     interface StaffNoteItem {
       noteElem: NoteElement;
       elementIndex: number;
@@ -669,6 +684,10 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
       let currentTimeSec = measureStartSec;
       const measure = measures[measureIndex];
       if (!measure) return;
+
+      // Always restore the active key signature & clef entering this measure (fixes repeats across key/clef changes)
+      currentKeyAccidentalsCount = measureInitialKey[measureIndex] ?? 0;
+      currentClef = measureInitialClef[measureIndex] ?? staff.initialClef;
 
       let currentMeasureQuarterSec = sequenceStepInitialQuarterSec[seqIdx] ?? initialQuarterDurationSec;
       let measureBeatOffset = 0;
