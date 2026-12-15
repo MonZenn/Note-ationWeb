@@ -165,6 +165,100 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
               </button>
             </div>
 
+            {/* Title Size -/+ */}
+            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              <span className="font-semibold text-slate-600">Title:</span>
+              <button
+                type="button"
+                aria-label="Decrease title size"
+                data-testid="quick-title-decrease"
+                onClick={() =>
+                  onUpdateScoreInfo({
+                    fonts: {
+                      ...fonts,
+                      title: { ...fonts.title, sizePt: Math.max(10, Math.round(fonts.title.sizePt - 2)) },
+                      subtitle: { ...fonts.subtitle, sizePt: Math.max(8, Math.round(fonts.subtitle.sizePt - 1)) },
+                      composer: { ...fonts.composer, sizePt: Math.max(8, Math.round(fonts.composer.sizePt - 1)) },
+                      lyricist: { ...fonts.lyricist, sizePt: Math.max(8, Math.round(fonts.lyricist.sizePt - 1)) },
+                    },
+                    pageSetup: {
+                      ...pageSetup,
+                      headerCompactness: 'compact',
+                      headerSpacing: Math.max(4, (pageSetup.headerSpacing ?? 24) - 4),
+                    },
+                  })
+                }
+                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                title="Shrink title, subtitle, composer, and header gap"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                aria-label="Increase title size"
+                data-testid="quick-title-increase"
+                onClick={() =>
+                  onUpdateScoreInfo({
+                    fonts: {
+                      ...fonts,
+                      title: { ...fonts.title, sizePt: Math.min(36, Math.round(fonts.title.sizePt + 2)) },
+                      subtitle: { ...fonts.subtitle, sizePt: Math.min(24, Math.round(fonts.subtitle.sizePt + 1)) },
+                      composer: { ...fonts.composer, sizePt: Math.min(18, Math.round(fonts.composer.sizePt + 1)) },
+                      lyricist: { ...fonts.lyricist, sizePt: Math.min(18, Math.round(fonts.lyricist.sizePt + 1)) },
+                    },
+                  })
+                }
+                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                title="Enlarge title, subtitle, and composer text"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Staff / System Gap -/+ (works for both 1 staff and multi-staff scores) */}
+            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              <span className="font-semibold text-slate-600">Gap:</span>
+              <button
+                type="button"
+                aria-label="Decrease staff gap"
+                data-testid="quick-gap-decrease"
+                onClick={() =>
+                  onUpdateScoreInfo({
+                    pageSetup: {
+                      ...pageSetup,
+                      staffSpacing: Math.max(4, pageSetup.staffSpacing - 8),
+                      systemSpacing: Math.max(6, pageSetup.systemSpacing - 8),
+                    },
+                  })
+                }
+                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                title="Close vertical gap between staves and systems"
+              >
+                −
+              </button>
+              <span className="font-mono font-bold text-slate-800 w-7 text-center">
+                {pageSetup.systemSpacing}
+              </span>
+              <button
+                type="button"
+                aria-label="Increase staff gap"
+                data-testid="quick-gap-increase"
+                onClick={() =>
+                  onUpdateScoreInfo({
+                    pageSetup: {
+                      ...pageSetup,
+                      staffSpacing: Math.min(160, pageSetup.staffSpacing + 8),
+                      systemSpacing: Math.min(180, pageSetup.systemSpacing + 8),
+                    },
+                  })
+                }
+                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                title="Increase vertical gap between staves and systems"
+              >
+                +
+              </button>
+            </div>
+
             {/* Compact Fit Preset */}
             <button
               type="button"
@@ -173,19 +267,19 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 onUpdateScoreInfo({
                   pageSetup: {
                     ...pageSetup,
-                    staffScale: 1.0,
-                    systemSpacing: 36,
-                    staffSpacing: 34,
+                    staffScale: 0.9,
+                    systemSpacing: 22,
+                    staffSpacing: 16,
                     headerCompactness: 'compact',
-                    headerSpacing: 8,
+                    headerSpacing: 6,
                     margins: { topMm: 7, bottomMm: 7, leftMm: 7, rightMm: 7 },
                   },
                   fonts: {
                     ...fonts,
-                    title: { ...fonts.title, sizePt: 16 },
-                    subtitle: { ...fonts.subtitle, sizePt: 11 },
-                    composer: { ...fonts.composer, sizePt: 10 },
-                    lyricist: { ...fonts.lyricist, sizePt: 10 },
+                    title: { ...fonts.title, sizePt: 15 },
+                    subtitle: { ...fonts.subtitle, sizePt: 10 },
+                    composer: { ...fonts.composer, sizePt: 9 },
+                    lyricist: { ...fonts.lyricist, sizePt: 9 },
                   },
                 })
               }
@@ -296,6 +390,11 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
               const metaMarginClass =
                 compactness === 'compact' ? 'mt-2' : compactness === 'spacious' ? 'mt-6' : 'mt-4';
 
+              const headerTextScale =
+                pageSetup.staffScale < 0.85
+                  ? Math.max(0.65, 0.58 + (pageSetup.staffScale / 0.85) * 0.42)
+                  : 1.0;
+
               return (
                 <div
                   data-testid="paginated-score-header"
@@ -303,11 +402,11 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                   style={{ marginBottom: `${marginBottomPx}px` }}
                 >
                   <div className="text-center">
-                    <h1 className="text-slate-900" style={getFontStyle(fonts.title)}>
+                    <h1 className="text-slate-900" style={getFontStyle(fonts.title, headerTextScale)}>
                       {score.info.title || 'Untitled Score'}
                     </h1>
                     {score.info.subtitle && (
-                      <p className={`text-slate-600 ${subtitleMarginClass}`} style={getFontStyle(fonts.subtitle)}>
+                      <p className={`text-slate-600 ${subtitleMarginClass}`} style={getFontStyle(fonts.subtitle, headerTextScale)}>
                         {score.info.subtitle}
                       </p>
                     )}
@@ -315,19 +414,19 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                   <div className={`flex justify-between items-end ${metaMarginClass} text-xs font-serif text-slate-700`}>
                   <div>
                     {score.info.lyricist && (
-                      <div style={getFontStyle(fonts.lyricist)}>Words: {score.info.lyricist}</div>
+                      <div style={getFontStyle(fonts.lyricist, headerTextScale)}>Words: {score.info.lyricist}</div>
                     )}
                     <div>Tempo: ♩ = {score.info.tempo}</div>
                   </div>
                   <div className="text-right">
                     {score.info.composer && (
-                      <div style={getFontStyle(fonts.composer)}>Music: {score.info.composer}</div>
+                      <div style={getFontStyle(fonts.composer, headerTextScale)}>Music: {score.info.composer}</div>
                     )}
                     {score.info.arranger && (
-                      <div style={getFontStyle(fonts.composer)}>Arr.: {score.info.arranger}</div>
+                      <div style={getFontStyle(fonts.composer, headerTextScale)}>Arr.: {score.info.arranger}</div>
                     )}
                     {score.info.dateText && (
-                      <div style={getFontStyle(fonts.composer)} data-testid="score-header-date">
+                      <div style={getFontStyle(fonts.composer, headerTextScale)} data-testid="score-header-date">
                         {score.info.dateType === 'composed'
                           ? `Comp.: ${score.info.dateText}`
                           : score.info.dateType === 'arranged'

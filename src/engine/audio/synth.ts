@@ -124,13 +124,13 @@ export function resetAudioContextForTesting(): void {
   masterBusNode = null;
 }
 
-export function preloadInstruments(instruments: InstrumentType[]): void {
+export function preloadInstruments(instruments: InstrumentType[]): Promise<void> {
   try {
     const ctx = getAudioContext();
-    if (!ctx) return;
-    preloadScoreInstruments(ctx, instruments, getMasterBus(ctx));
+    if (!ctx) return Promise.resolve();
+    return preloadScoreInstruments(ctx, instruments, getMasterBus(ctx));
   } catch {
-    // Ignore in environments without Web Audio
+    return Promise.resolve();
   }
 }
 
