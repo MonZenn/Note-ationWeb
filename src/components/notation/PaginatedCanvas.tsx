@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { Score, ScoreInfo, FontSetting, MusicNotationFont } from '../../types/score';
 import {
   wrapScoreIntoPages,
@@ -46,12 +46,52 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
     pageSetup.margins.leftMm,
     pageSetup.margins.rightMm
   );
-  const pages = wrapScoreIntoPages(score, {
-    systemWidth,
-    scale: pageSetup.staffScale,
-    systemSpacing: pageSetup.systemSpacing,
-    staffSpacing: pageSetup.staffSpacing,
-  });
+  const pages = useMemo(
+    () =>
+      wrapScoreIntoPages(score, {
+        systemWidth,
+        scale: pageSetup.staffScale,
+        systemSpacing: pageSetup.systemSpacing,
+        staffSpacing: pageSetup.staffSpacing,
+      }),
+    [score, systemWidth, pageSetup.staffScale, pageSetup.systemSpacing, pageSetup.staffSpacing]
+  );
+
+  // Throttled slider commit helper so dragging layout sliders never floods Redux/undo history at 60fps
+  const sliderCommitTimerRef = useRef<number | null>(null);
+  const pendingUpdatesRef = useRef<Partial<ScoreInfo> | null>(null);
+  const flushSliderUpdate = () => {
+    if (sliderCommitTimerRef.current !== null) {
+      window.clearTimeout(sliderCommitTimerRef.current);
+      sliderCommitTimerRef.current = null;
+    }
+    if (pendingUpdatesRef.current && onUpdateScoreInfo) {
+      const payload = pendingUpdatesRef.current;
+      pendingUpdatesRef.current = null;
+      onUpdateScoreInfo(payload);
+    }
+  };
+  const scheduleSliderUpdate = (updates: Partial<ScoreInfo>) => {
+    if (!onUpdateScoreInfo) return;
+    pendingUpdatesRef.current = updates;
+    if (sliderCommitTimerRef.current === null) {
+      sliderCommitTimerRef.current = window.setTimeout(() => {
+        sliderCommitTimerRef.current = null;
+        if (pendingUpdatesRef.current) {
+          const payload = pendingUpdatesRef.current;
+          pendingUpdatesRef.current = null;
+          onUpdateScoreInfo(payload);
+        }
+      }, 90);
+    }
+  };
+  useEffect(() => {
+    return () => {
+      if (sliderCommitTimerRef.current !== null) {
+        window.clearTimeout(sliderCommitTimerRef.current);
+      }
+    };
+  }, []);
 
   const centerY = Math.round(STAFF_HEIGHT * pageSetup.staffScale);
 
@@ -241,10 +281,11 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 step={2}
                 value={Math.round(pageSetup.staffScale * 100)}
                 onChange={(e) =>
-                  onUpdateScoreInfo({
+                  scheduleSliderUpdate({
                     pageSetup: { ...pageSetup, staffScale: Number(e.target.value) / 100 },
                   })
                 }
+                onPointerUp={flushSliderUpdate}
                 className="w-full h-1.5 accent-blue-600 cursor-pointer"
               />
             </label>
@@ -266,7 +307,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 onChange={(e) => {
                   const nextTitle = Number(e.target.value);
                   const ratio = nextTitle / Math.max(1, fonts.title.sizePt);
-                  onUpdateScoreInfo({
+                  scheduleSliderUpdate({
                     fonts: {
                       ...fonts,
                       title: { ...fonts.title, sizePt: nextTitle },
@@ -285,6 +326,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                     },
                   });
                 }}
+                onPointerUp={flushSliderUpdate}
                 className="w-full h-1.5 accent-blue-600 cursor-pointer"
               />
             </label>
@@ -305,13 +347,14 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 value={pageSetup.margins.leftMm}
                 onChange={(e) => {
                   const mm = Number(e.target.value);
-                  onUpdateScoreInfo({
+                  scheduleSliderUpdate({
                     pageSetup: {
                       ...pageSetup,
                       margins: { topMm: mm, bottomMm: mm, leftMm: mm, rightMm: mm },
                     },
                   });
                 }}
+                onPointerUp={flushSliderUpdate}
                 className="w-full h-1.5 accent-blue-600 cursor-pointer"
               />
             </label>
@@ -333,7 +376,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 step={2}
                 value={pageSetup.headerSpacing ?? 16}
                 onChange={(e) =>
-                  onUpdateScoreInfo({
+                  scheduleSliderUpdate({
                     pageSetup: {
                       ...pageSetup,
                       headerCompactness: 'compact',
@@ -341,6 +384,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                     },
                   })
                 }
+                onPointerUp={flushSliderUpdate}
                 className="w-full h-1.5 accent-blue-600 cursor-pointer"
               />
             </label>
@@ -360,10 +404,11 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 step={2}
                 value={pageSetup.systemSpacing}
                 onChange={(e) =>
-                  onUpdateScoreInfo({
+                  scheduleSliderUpdate({
                     pageSetup: { ...pageSetup, systemSpacing: Number(e.target.value) },
                   })
                 }
+                onPointerUp={flushSliderUpdate}
                 className="w-full h-1.5 accent-blue-600 cursor-pointer"
               />
             </label>
@@ -383,10 +428,11 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 step={2}
                 value={pageSetup.staffSpacing}
                 onChange={(e) =>
-                  onUpdateScoreInfo({
+                  scheduleSliderUpdate({
                     pageSetup: { ...pageSetup, staffSpacing: Number(e.target.value) },
                   })
                 }
+                onPointerUp={flushSliderUpdate}
                 className="w-full h-1.5 accent-blue-600 cursor-pointer"
               />
             </label>

@@ -251,66 +251,6 @@ function getSampleStorage() {
 }
 
 /**
- * Trims leading silence and slow pre-attack ramp from a decoded AudioBuffer so
- * orchestral samples speak right on the beat with zero latency relative to Piano.
- */
-function trimLeadingSilence(
-  ctx: AudioContext,
-  buffer: AudioBuffer,
-  threshold: number
-): AudioBuffer {
-  const numChannels = buffer.numberOfChannels;
-  const length = buffer.length;
-  const sampleRate = buffer.sampleRate;
-
-  // Find peak amplitude so threshold scales cleanly with quieter/louder recordings
-  let peak = 0;
-  for (let ch = 0; ch < numChannels; ch++) {
-    const data = buffer.getChannelData(ch);
-    for (let i = 0; i < length; i += 4) {
-      const a = Math.abs(data[i]);
-      if (a > peak) peak = a;
-    }
-  }
-  if (peak < 1e-4) return buffer;
-
-  const effectiveThreshold = peak * threshold;
-  let firstActive = 0;
-  outer: for (let i = 0; i < length; i++) {
-    for (let ch = 0; ch < numChannels; ch++) {
-      if (Math.abs(buffer.getChannelData(ch)[i]) >= effectiveThreshold) {
-        firstActive = i;
-        break outer;
-      }
-    }
-  }
-
-  // Keep a tiny 6ms lead-in and apply a smooth 6ms micro-fade-in to prevent clicks
-  const leadInSamples = Math.floor(sampleRate * 0.006);
-  const startIdx = Math.max(0, firstActive - leadInSamples);
-  if (startIdx <= 64 || startIdx >= length - Math.floor(sampleRate * 0.1)) {
-    return buffer;
-  }
-
-  const newLength = length - startIdx;
-  const trimmed = ctx.createBuffer(numChannels, newLength, sampleRate);
-  const fadeSamples = Math.min(leadInSamples, newLength);
-
-  for (let ch = 0; ch < numChannels; ch++) {
-    const src = buffer.getChannelData(ch);
-    const dst = trimmed.getChannelData(ch);
-    for (let i = 0; i < newLength; i++) {
-      let s = src[startIdx + i];
-      if (i < fadeSamples) {
-        s *= i / fadeSamples;
-      }
-      dst[i] = s;
-    }
-  }
-  return trimmed;
-}
-
-/**
  * Shapes solo violin / viola / cello with real wooden body resonance and singing
  * bowed-string rosin presence (~2.8kHz–7kHz) so violin sounds unmistakably like a
  * solo concert violin instead of a muffled flute.
@@ -346,26 +286,6 @@ function createBowedStringBus(
   } catch {
     return destination;
   }
-}
-
-async function fetchAndTrimBuffers(
-  ctx: AudioContext,
-  urlMap: Record<string, string>,
-  storage: { fetch: (url: string) => Promise<{ status: number; arrayBuffer: () => Promise<ArrayBuffer> }> },
-  trimThreshold: number
-): Promise<Record<string, AudioBuffer>> {
-  const entries = Object.entries(urlMap);
-  const decoded: Record<string, AudioBuffer> = {};
-  await Promise.all(
-    entries.map(async ([note, url]) => {
-      const resp = await storage.fetch(url);
-      if (resp.status >= 400) return;
-      const arr = await resp.arrayBuffer();
-      const rawBuf = await ctx.decodeAudioData(arr.slice(0));
-      decoded[note] = trimLeadingSilence(ctx, rawBuf, trimThreshold);
-    })
-  );
-  return decoded;
 }
 
 function normalizeSamplerKey(instrument: InstrumentType): string {
@@ -415,18 +335,15 @@ export function ensureSamplerLoaded(
         });
       } else if (STUDIO_ORCHESTRAL_SAMPLES[instrument]) {
         const cfg = STUDIO_ORCHESTRAL_SAMPLES[instrument]!;
-        const trimmedBuffers = await fetchAndTrimBuffers(ctx, cfg.buffers, storage, cfg.trimThreshold);
-        if (Object.keys(trimmedBuffers).length === 0) {
-          throw new Error(`No samples decoded for ${instrument}`);
-        }
         const targetDest = cfg.bowedStringEq
           ? createBowedStringBus(ctx, destination, cfg.bowedStringEq)
           : destination;
         instance = Sampler(ctx, {
-          buffers: trimmedBuffers,
+          buffers: cfg.buffers,
           decayTime: cfg.decayTime,
           lpfCutoffHz: cfg.lpfCutoffHz,
           destination: targetDest,
+          storage,
           volume: cfg.volume,
         });
       } else {

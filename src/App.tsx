@@ -401,7 +401,10 @@ export default function App() {
 
   const scoreInstrumentKey = state.present.staves.map((s) => s.instrument || 'piano').join(',');
   useEffect(() => {
-    preloadInstruments(state.present.staves.map((s) => s.instrument || 'piano'));
+    const timer = window.setTimeout(() => {
+      void preloadInstruments(state.present.staves.map((s) => s.instrument || 'piano'));
+    }, 1200);
+    return () => window.clearTimeout(timer);
   }, [scoreInstrumentKey]);
 
   const handlePlayToggle = () => {
