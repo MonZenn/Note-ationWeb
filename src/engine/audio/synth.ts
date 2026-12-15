@@ -270,11 +270,50 @@ export function playTone(
     const isStringInstrument = inst === 'violin' || inst === 'viola' || inst === 'cello';
     const isDiamondHarmonic = notehead === 'diamond' && isStringInstrument;
 
-    // Prefer genuine studio-recorded acoustic instrument samples (SplendidGrandPiano / MusyngKite)
-    // whenever loaded, falling back instantaneously to the Web Audio synth while downloading or offline.
-    if (!isGlissandoHead && !isTrill && !isMordent && !isTurn && !isDiamondHarmonic) {
-      if (
-        tryPlaySampledNote(ctx, getMasterBus(ctx), midi, durationSec, inst, vol, {
+    // Prefer genuine studio-recorded acoustic instrument samples (SplendidGrandPiano / VSCO-2 Solo Violin / Orchestra)
+    // including ornaments (trills, mordents, turns) so trills never fall back to synthetic flute-like oscillators.
+    if (!isGlissandoHead && !isDiamondHarmonic) {
+      const bus = getMasterBus(ctx);
+      if (isTrill) {
+        const stepSec = Math.max(0.065, Math.min(0.09, durationSec / 4));
+        const steps = Math.max(2, Math.min(10, Math.floor(durationSec / stepSec)));
+        if (tryPlaySampledNote(ctx, bus, midi, stepSec * 1.15, inst, vol, { isSlurred: true, startOffsetSec: 0 })) {
+          for (let s = 1; s < steps; s++) {
+            const p = s % 2 === 1 ? midi + 2 : midi;
+            const rem = Math.max(stepSec, durationSec - s * stepSec);
+            tryPlaySampledNote(ctx, bus, p, s === steps - 1 ? rem : stepSec * 1.15, inst, vol * 0.94, {
+              isSlurred: true,
+              startOffsetSec: s * stepSec,
+            });
+          }
+          return;
+        }
+      } else if (isMordent) {
+        const graceSec = Math.min(0.065, durationSec * 0.22);
+        if (tryPlaySampledNote(ctx, bus, midi, graceSec * 1.1, inst, vol, { isSlurred: true, startOffsetSec: 0 })) {
+          tryPlaySampledNote(ctx, bus, midi - 1, graceSec * 1.1, inst, vol * 0.92, {
+            isSlurred: true,
+            startOffsetSec: graceSec,
+          });
+          tryPlaySampledNote(ctx, bus, midi, Math.max(0.08, durationSec - graceSec * 2), inst, vol, {
+            isSlurred: true,
+            startOffsetSec: graceSec * 2,
+          });
+          return;
+        }
+      } else if (isTurn) {
+        const segSec = Math.min(0.085, durationSec / 4);
+        if (tryPlaySampledNote(ctx, bus, midi + 2, segSec * 1.1, inst, vol, { isSlurred: true, startOffsetSec: 0 })) {
+          tryPlaySampledNote(ctx, bus, midi, segSec * 1.1, inst, vol * 0.95, { isSlurred: true, startOffsetSec: segSec });
+          tryPlaySampledNote(ctx, bus, midi - 1, segSec * 1.1, inst, vol * 0.92, { isSlurred: true, startOffsetSec: segSec * 2 });
+          tryPlaySampledNote(ctx, bus, midi, Math.max(0.08, durationSec - segSec * 3), inst, vol, {
+            isSlurred: true,
+            startOffsetSec: segSec * 3,
+          });
+          return;
+        }
+      } else if (
+        tryPlaySampledNote(ctx, bus, midi, durationSec, inst, vol, {
           isSlurred,
           isTenuto,
         })

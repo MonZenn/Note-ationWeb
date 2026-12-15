@@ -78,7 +78,7 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       'C7',
     ]),
     decayTime: 0.22,
-    volume: 118,
+    volume: 127,
     trimThreshold: 0.025,
     bowedStringEq: 'violin',
   },
@@ -242,7 +242,7 @@ function canUseNetworkSampler(ctx: AudioContext): boolean {
 function getSampleStorage() {
   try {
     if (typeof caches !== 'undefined') {
-      return CacheStorage('note-ation-studio-samples-v4');
+      return CacheStorage('note-ation-studio-samples-v5');
     }
   } catch {
     // Fallback to HTTP storage in private browsing / restricted origins
@@ -398,6 +398,7 @@ export function tryPlaySampledNote(
   options?: {
     isSlurred?: boolean;
     isTenuto?: boolean;
+    startOffsetSec?: number;
   }
 ): boolean {
   if (!canUseNetworkSampler(ctx) || !isSampledInstrumentSupported(instrument)) {
@@ -420,17 +421,23 @@ export function tryPlaySampledNote(
   }
 
   try {
-    const velocity = Math.max(12, Math.min(127, Math.round(volume * 108)));
+    const velocity = Math.max(18, Math.min(127, Math.round(volume * 116)));
     const effectiveDuration = options?.isSlurred
       ? durationSec * 1.06
       : options?.isTenuto
       ? durationSec * 1.0
-      : Math.max(0.1, durationSec * 0.96);
+      : Math.max(0.06, durationSec * 0.96);
+
+    const startTime =
+      options?.startOffsetSec && options.startOffsetSec > 0
+        ? ctx.currentTime + options.startOffsetSec
+        : undefined;
 
     sampler.start({
       note: Math.max(21, Math.min(108, Math.round(midi))),
       velocity,
       duration: effectiveDuration,
+      ...(startTime !== undefined ? { time: startTime } : {}),
     });
     return true;
   } catch {
