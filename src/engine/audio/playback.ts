@@ -400,7 +400,6 @@ export function computeScoreMeasureSequence(score: Score): number[] {
             .some((m) => m.voltaEndings && m.voltaEndings.includes(repeatPass));
           if (!hasNextVolta) {
             repeatPass = 1;
-            repeatStartMeasure = currentMeasure + 1;
           }
           activeVolta = null;
           activeVoltaHasRepeatEnd = false;
@@ -432,11 +431,11 @@ export function computeScoreMeasureSequence(score: Score): number[] {
       }
     }
 
-    // For a final open volta ending (e.g. [2. without a trailing :|), clear volta state once entered
+    // For a final open volta ending (e.g. [2. without a trailing :|), clear volta state once entered.
+    // Never invent a fake repeatStartMeasure on a measure that has no explicit |: (repeat-start).
     if (activeVolta && !activeVolta.includes(1) && shouldPlay && !activeVoltaHasRepeatEnd) {
       activeVolta = null;
       repeatPass = 1;
-      repeatStartMeasure = currentMeasure + 1;
     }
 
     currentMeasure++;

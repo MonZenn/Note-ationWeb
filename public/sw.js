@@ -1,4 +1,4 @@
-const CACHE_NAME = 'note-ation-pwa-runtime-v2';
+const CACHE_NAME = 'note-ation-pwa-runtime-v3';
 const APP_SHELL = [
   './',
   './index.html',
