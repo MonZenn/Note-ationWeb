@@ -15,6 +15,24 @@ interface PlayableSampler {
 const TONEJS_SAMPLES_BASE =
   'https://cdn.jsdelivr.net/gh/nbrosowsky/tonejs-instruments@master/samples';
 
+function getLocalSamplesBase(): string {
+  const base =
+    typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL
+      ? (import.meta as unknown as { env: { BASE_URL: string } }).env.BASE_URL
+      : '/';
+  return `${base.endsWith('/') ? base : `${base}/`}samples`;
+}
+
+function buildLocalBuffers(folder: string, notes: string[]): Record<string, string> {
+  const base = getLocalSamplesBase();
+  const out: Record<string, string> = {};
+  for (const n of notes) {
+    out[n] = `${base}/${folder}/${n}.mp3`;
+  }
+  return out;
+}
+
 function buildToneJsBuffers(folder: string, map: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [note, file] of Object.entries(map)) {
@@ -24,8 +42,9 @@ function buildToneJsBuffers(folder: string, map: Record<string, string>): Record
 }
 
 /**
- * Genuine studio-recorded orchestral multi-samples (VSCO-2 CE / Philharmonia Orchestra).
- * Leading silence / pre-attack ramp is trimmed on decode so notes speak tightly on the beat (0ms lag).
+ * Genuine studio-recorded orchestral multi-samples.
+ * Solo Violin uses bundled local CC0 VSCO-2 CE Arco Vibrato (forte) recordings in public/samples/violin/
+ * for instant offline loading, authentic bowed-string vibrato timbre, and 0ms on-beat attack.
  */
 const STUDIO_ORCHESTRAL_SAMPLES: Partial<
   Record<
@@ -41,42 +60,33 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
   >
 > = {
   violin: {
-    buffers: buildToneJsBuffers('violin', {
-      A3: 'A3',
-      C4: 'C4',
-      E4: 'E4',
-      G4: 'G4',
-      A4: 'A4',
-      C5: 'C5',
-      E5: 'E5',
-      G5: 'G5',
-      A5: 'A5',
-      C6: 'C6',
-      E6: 'E6',
-      A6: 'A6',
-      C7: 'C7',
-    }),
-    decayTime: 0.24,
+    buffers: buildLocalBuffers('violin', [
+      'G3',
+      'A3',
+      'C4',
+      'E4',
+      'G4',
+      'A4',
+      'C5',
+      'E5',
+      'G5',
+      'A5',
+      'C6',
+      'E6',
+      'G6',
+      'A6',
+      'C7',
+    ]),
+    decayTime: 0.22,
     volume: 118,
-    // Skip MP3 padding + slow initial pre-bow ramp so 8th/16th notes speak right on the beat
-    trimThreshold: 0.045,
+    trimThreshold: 0.025,
     bowedStringEq: 'violin',
   },
   viola: {
-    buffers: buildToneJsBuffers('violin', {
-      A3: 'A3',
-      C4: 'C4',
-      E4: 'E4',
-      G4: 'G4',
-      A4: 'A4',
-      C5: 'C5',
-      E5: 'E5',
-      G5: 'G5',
-      A5: 'A5',
-    }),
-    decayTime: 0.26,
+    buffers: buildLocalBuffers('violin', ['G3', 'A3', 'C4', 'E4', 'G4', 'A4', 'C5', 'E5', 'G5', 'A5']),
+    decayTime: 0.24,
     volume: 114,
-    trimThreshold: 0.04,
+    trimThreshold: 0.025,
     bowedStringEq: 'viola',
   },
   cello: {
@@ -232,7 +242,7 @@ function canUseNetworkSampler(ctx: AudioContext): boolean {
 function getSampleStorage() {
   try {
     if (typeof caches !== 'undefined') {
-      return CacheStorage('note-ation-studio-samples-v3');
+      return CacheStorage('note-ation-studio-samples-v4');
     }
   } catch {
     // Fallback to HTTP storage in private browsing / restricted origins
