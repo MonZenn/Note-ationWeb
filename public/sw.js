@@ -1,4 +1,4 @@
-const CACHE_NAME = 'note-ation-pwa-runtime-v7';
+const CACHE_NAME = 'note-ation-pwa-runtime-v8';
 const SAMPLE_CACHE_PREFIX = 'note-ation-studio-samples';
 const APP_SHELL = [
   './',

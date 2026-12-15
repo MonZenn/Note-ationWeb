@@ -85,132 +85,6 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
   }, [playbackCursor, pages, score.staves]);
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [showDragGuides, setShowDragGuides] = useState(true);
-  const [dragHudLabel, setDragHudLabel] = useState<string | null>(null);
-
-  type DragKind =
-    | 'margin-top'
-    | 'margin-bottom'
-    | 'margin-left'
-    | 'margin-right'
-    | 'header-gap'
-    | 'header-size'
-    | 'system-gap'
-    | 'staff-gap'
-    | 'note-scale';
-
-  const startLayoutDrag = (kind: DragKind) => (e: React.PointerEvent) => {
-    if (!onUpdateScoreInfo) return;
-    e.preventDefault();
-    e.stopPropagation();
-
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const initialSetup = {
-      ...pageSetup,
-      margins: { ...pageSetup.margins },
-    };
-    const initialFonts = {
-      ...fonts,
-      title: { ...fonts.title },
-      subtitle: { ...fonts.subtitle },
-      composer: { ...fonts.composer },
-      lyricist: { ...fonts.lyricist },
-    };
-    const MM_PX = 96 / 25.4;
-
-    const handleMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-
-      if (kind === 'margin-top') {
-        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.topMm + dy / MM_PX)));
-        setDragHudLabel(`Top Margin: ${nextMm} mm`);
-        onUpdateScoreInfo({
-          pageSetup: { ...initialSetup, margins: { ...initialSetup.margins, topMm: nextMm } },
-        });
-      } else if (kind === 'margin-bottom') {
-        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.bottomMm - dy / MM_PX)));
-        setDragHudLabel(`Bottom Margin: ${nextMm} mm`);
-        onUpdateScoreInfo({
-          pageSetup: { ...initialSetup, margins: { ...initialSetup.margins, bottomMm: nextMm } },
-        });
-      } else if (kind === 'margin-left') {
-        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.leftMm + dx / MM_PX)));
-        setDragHudLabel(`Left/Right Margins: ${nextMm} mm`);
-        onUpdateScoreInfo({
-          pageSetup: {
-            ...initialSetup,
-            margins: { ...initialSetup.margins, leftMm: nextMm, rightMm: nextMm },
-          },
-        });
-      } else if (kind === 'margin-right') {
-        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.rightMm - dx / MM_PX)));
-        setDragHudLabel(`Left/Right Margins: ${nextMm} mm`);
-        onUpdateScoreInfo({
-          pageSetup: {
-            ...initialSetup,
-            margins: { ...initialSetup.margins, leftMm: nextMm, rightMm: nextMm },
-          },
-        });
-      } else if (kind === 'header-gap') {
-        const nextGap = Math.max(0, Math.min(80, Math.round((initialSetup.headerSpacing ?? 24) + dy)));
-        setDragHudLabel(`Header Gap: ${nextGap} px`);
-        onUpdateScoreInfo({
-          pageSetup: { ...initialSetup, headerCompactness: 'compact', headerSpacing: nextGap },
-        });
-      } else if (kind === 'header-size') {
-        const deltaPt = Math.round((dx + dy) / 14);
-        const nextTitle = Math.max(10, Math.min(36, initialFonts.title.sizePt + deltaPt));
-        const ratio = nextTitle / Math.max(1, initialFonts.title.sizePt);
-        const nextSub = Math.max(8, Math.min(24, Math.round(initialFonts.subtitle.sizePt * ratio)));
-        const nextComp = Math.max(8, Math.min(18, Math.round(initialFonts.composer.sizePt * ratio)));
-        const nextLyr = Math.max(8, Math.min(18, Math.round(initialFonts.lyricist.sizePt * ratio)));
-        setDragHudLabel(`Title Size: ${nextTitle} pt`);
-        onUpdateScoreInfo({
-          fonts: {
-            ...initialFonts,
-            title: { ...initialFonts.title, sizePt: nextTitle },
-            subtitle: { ...initialFonts.subtitle, sizePt: nextSub },
-            composer: { ...initialFonts.composer, sizePt: nextComp },
-            lyricist: { ...initialFonts.lyricist, sizePt: nextLyr },
-          },
-        });
-      } else if (kind === 'system-gap') {
-        const nextSysGap = Math.max(4, Math.min(140, Math.round(initialSetup.systemSpacing + dy)));
-        setDragHudLabel(`System Gap: ${nextSysGap} px`);
-        onUpdateScoreInfo({
-          pageSetup: { ...initialSetup, systemSpacing: nextSysGap },
-        });
-      } else if (kind === 'staff-gap') {
-        const nextStaffGap = Math.max(0, Math.min(120, Math.round(initialSetup.staffSpacing + dy)));
-        setDragHudLabel(`Staff Gap: ${nextStaffGap} px`);
-        onUpdateScoreInfo({
-          pageSetup: { ...initialSetup, staffSpacing: nextStaffGap },
-        });
-      } else if (kind === 'note-scale') {
-        const nextScale = Math.max(
-          0.4,
-          Math.min(1.5, Math.round((initialSetup.staffScale + dx / 220) * 20) / 20)
-        );
-        setDragHudLabel(`Note Scale: ${Math.round(nextScale * 100)}%`);
-        onUpdateScoreInfo({
-          pageSetup: { ...initialSetup, staffScale: nextScale },
-        });
-      }
-    };
-
-    const handleUp = () => {
-      setDragHudLabel(null);
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-      window.removeEventListener('pointercancel', handleUp);
-    };
-
-    window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
-    window.addEventListener('pointercancel', handleUp);
-  };
 
   const isStandalonePwa =
     typeof window !== 'undefined' &&
@@ -243,292 +117,282 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
       data-testid="paginated-scroll-container"
       className="flex-1 overflow-y-auto bg-slate-200 p-8 flex flex-col items-center gap-6 print:bg-white print:p-0 print:overflow-visible"
     >
-      {/* Live Page Layout Quick Bar + Print & PDF Export Buttons */}
+      {/* Live Page Layout Sliders Bar + Print & PDF Export Buttons */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 no-print print:hidden"
+        className="flex flex-col gap-2 no-print print:hidden"
         style={{ width: `${pageDims.widthPx}px` }}
       >
-        {onUpdateScoreInfo ? (
-          <div
-            className="flex flex-wrap items-center gap-2 bg-white/95 border border-slate-300 rounded-lg px-2.5 py-1.5 shadow-sm text-xs"
-            data-testid="page-quick-layout-bar"
-          >
-            {/* Note Scale +/- */}
-            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-              <span className="font-semibold text-slate-600">Notes:</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {onUpdateScoreInfo ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <button
                 type="button"
-                aria-label="Decrease note size"
+                data-testid="quick-compact-fit"
                 onClick={() =>
                   onUpdateScoreInfo({
                     pageSetup: {
                       ...pageSetup,
-                      staffScale: Math.max(0.4, Math.round((pageSetup.staffScale - 0.1) * 100) / 100),
+                      staffScale: 0.85,
+                      systemSpacing: 18,
+                      staffSpacing: 12,
+                      headerCompactness: 'compact',
+                      headerSpacing: 6,
+                      margins: { topMm: 5, bottomMm: 5, leftMm: 5, rightMm: 5 },
+                    },
+                    fonts: {
+                      ...fonts,
+                      title: { ...fonts.title, sizePt: 14 },
+                      subtitle: { ...fonts.subtitle, sizePt: 10 },
+                      composer: { ...fonts.composer, sizePt: 9 },
+                      lyricist: { ...fonts.lyricist, sizePt: 9 },
                     },
                   })
                 }
-                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                className="px-2.5 py-1.5 rounded-md border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold cursor-pointer"
+                title="Shrink title & margins and tighten spacing for maximum readability"
               >
-                −
+                Compact Fit
               </button>
-              <span className="font-mono font-bold text-slate-800 w-10 text-center">
-                {Math.round(pageSetup.staffScale * 100)}%
-              </span>
-              <button
-                type="button"
-                aria-label="Increase note size"
-                onClick={() =>
-                  onUpdateScoreInfo({
-                    pageSetup: {
-                      ...pageSetup,
-                      staffScale: Math.min(1.6, Math.round((pageSetup.staffScale + 0.1) * 100) / 100),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
-              >
-                +
-              </button>
-            </div>
 
-            {/* Title Size -/+ */}
-            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-              <span className="font-semibold text-slate-600">Title:</span>
               <button
                 type="button"
-                aria-label="Decrease title size"
-                data-testid="quick-title-decrease"
                 onClick={() =>
+                  onUpdateScoreInfo({
+                    pageSetup: {
+                      ...pageSetup,
+                      pageWidthMm: pageSetup.pageHeightMm ?? 279.4,
+                      pageHeightMm: pageSetup.pageWidthMm ?? 215.9,
+                    },
+                  })
+                }
+                className="px-2.5 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold cursor-pointer"
+                title="Flip Portrait / Landscape"
+              >
+                {(pageSetup.pageWidthMm ?? 215.9) > (pageSetup.pageHeightMm ?? 279.4)
+                  ? 'Landscape'
+                  : 'Portrait'}
+              </button>
+
+              <label className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-md px-2 py-1">
+                <span className="font-semibold text-slate-600">Font:</span>
+                <select
+                  aria-label="Music Notation Font"
+                  data-testid="quick-music-font-select"
+                  value={score.info.musicFont ?? 'bravura'}
+                  onChange={(e) =>
+                    onUpdateScoreInfo({ musicFont: e.target.value as MusicNotationFont })
+                  }
+                  className="bg-transparent text-slate-800 font-medium cursor-pointer focus:outline-none"
+                >
+                  {MUSIC_FONT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex items-center gap-2 no-print print:hidden">
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf}
+              data-testid="export-pdf-button"
+              className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded shadow hover:bg-blue-700 disabled:opacity-60 font-medium text-sm cursor-pointer transition-colors"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>{isExportingPdf ? 'Generating PDF...' : 'Save / Share PDF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded shadow hover:bg-slate-800 font-medium text-sm cursor-pointer transition-colors"
+            >
+              <Printer className="w-4 h-4 text-blue-400" />
+              <span>Print to PDF</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Draggable Slider Bars for Notes, Title, Margins, Header Gap, System Gap, Staff Gap */}
+        {onUpdateScoreInfo && (
+          <div
+            data-testid="page-quick-layout-bar"
+            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-x-4 gap-y-2 bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 shadow-sm text-[11px]"
+          >
+            {/* Notes Size Slider */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Notes</span>
+                <span className="font-mono font-bold text-blue-700">
+                  {Math.round(pageSetup.staffScale * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Notes Size"
+                data-testid="slider-notes-scale"
+                min={40}
+                max={140}
+                step={2}
+                value={Math.round(pageSetup.staffScale * 100)}
+                onChange={(e) =>
+                  onUpdateScoreInfo({
+                    pageSetup: { ...pageSetup, staffScale: Number(e.target.value) / 100 },
+                  })
+                }
+                className="w-full h-1.5 accent-blue-600 cursor-pointer"
+              />
+            </label>
+
+            {/* Title / Header Text Size Slider */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Header Size</span>
+                <span className="font-mono font-bold text-blue-700">{fonts.title.sizePt}pt</span>
+              </div>
+              <input
+                type="range"
+                aria-label="Header Size"
+                data-testid="slider-header-size"
+                min={10}
+                max={32}
+                step={1}
+                value={fonts.title.sizePt}
+                onChange={(e) => {
+                  const nextTitle = Number(e.target.value);
+                  const ratio = nextTitle / Math.max(1, fonts.title.sizePt);
                   onUpdateScoreInfo({
                     fonts: {
                       ...fonts,
-                      title: { ...fonts.title, sizePt: Math.max(10, Math.round(fonts.title.sizePt - 2)) },
-                      subtitle: { ...fonts.subtitle, sizePt: Math.max(8, Math.round(fonts.subtitle.sizePt - 1)) },
-                      composer: { ...fonts.composer, sizePt: Math.max(8, Math.round(fonts.composer.sizePt - 1)) },
-                      lyricist: { ...fonts.lyricist, sizePt: Math.max(8, Math.round(fonts.lyricist.sizePt - 1)) },
+                      title: { ...fonts.title, sizePt: nextTitle },
+                      subtitle: {
+                        ...fonts.subtitle,
+                        sizePt: Math.max(8, Math.min(22, Math.round(fonts.subtitle.sizePt * ratio))),
+                      },
+                      composer: {
+                        ...fonts.composer,
+                        sizePt: Math.max(8, Math.min(16, Math.round(fonts.composer.sizePt * ratio))),
+                      },
+                      lyricist: {
+                        ...fonts.lyricist,
+                        sizePt: Math.max(8, Math.min(16, Math.round(fonts.lyricist.sizePt * ratio))),
+                      },
                     },
+                  });
+                }}
+                className="w-full h-1.5 accent-blue-600 cursor-pointer"
+              />
+            </label>
+
+            {/* Page Margins Slider */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Margins</span>
+                <span className="font-mono font-bold text-blue-700">{pageSetup.margins.leftMm}mm</span>
+              </div>
+              <input
+                type="range"
+                aria-label="Page Margins"
+                data-testid="slider-page-margins"
+                min={3}
+                max={28}
+                step={1}
+                value={pageSetup.margins.leftMm}
+                onChange={(e) => {
+                  const mm = Number(e.target.value);
+                  onUpdateScoreInfo({
+                    pageSetup: {
+                      ...pageSetup,
+                      margins: { topMm: mm, bottomMm: mm, leftMm: mm, rightMm: mm },
+                    },
+                  });
+                }}
+                className="w-full h-1.5 accent-blue-600 cursor-pointer"
+              />
+            </label>
+
+            {/* Header Margin / Gap Slider */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Header Gap</span>
+                <span className="font-mono font-bold text-blue-700">
+                  {pageSetup.headerSpacing ?? 16}px
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Header Gap"
+                data-testid="slider-header-gap"
+                min={0}
+                max={48}
+                step={2}
+                value={pageSetup.headerSpacing ?? 16}
+                onChange={(e) =>
+                  onUpdateScoreInfo({
                     pageSetup: {
                       ...pageSetup,
                       headerCompactness: 'compact',
-                      headerSpacing: Math.max(4, (pageSetup.headerSpacing ?? 24) - 4),
+                      headerSpacing: Number(e.target.value),
                     },
                   })
                 }
-                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
-                title="Shrink title, subtitle, composer, and header gap"
-              >
-                −
-              </button>
-              <button
-                type="button"
-                aria-label="Increase title size"
-                data-testid="quick-title-increase"
-                onClick={() =>
-                  onUpdateScoreInfo({
-                    fonts: {
-                      ...fonts,
-                      title: { ...fonts.title, sizePt: Math.min(36, Math.round(fonts.title.sizePt + 2)) },
-                      subtitle: { ...fonts.subtitle, sizePt: Math.min(24, Math.round(fonts.subtitle.sizePt + 1)) },
-                      composer: { ...fonts.composer, sizePt: Math.min(18, Math.round(fonts.composer.sizePt + 1)) },
-                      lyricist: { ...fonts.lyricist, sizePt: Math.min(18, Math.round(fonts.lyricist.sizePt + 1)) },
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
-                title="Enlarge title, subtitle, and composer text"
-              >
-                +
-              </button>
-            </div>
+                className="w-full h-1.5 accent-blue-600 cursor-pointer"
+              />
+            </label>
 
-            {/* Staff / System Gap -/+ (works for both 1 staff and multi-staff scores) */}
-            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-              <span className="font-semibold text-slate-600">Gap:</span>
-              <button
-                type="button"
-                aria-label="Decrease staff gap"
-                data-testid="quick-gap-decrease"
-                onClick={() =>
-                  onUpdateScoreInfo({
-                    pageSetup: {
-                      ...pageSetup,
-                      staffSpacing: Math.max(4, pageSetup.staffSpacing - 8),
-                      systemSpacing: Math.max(6, pageSetup.systemSpacing - 8),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
-                title="Close vertical gap between staves and systems"
-              >
-                −
-              </button>
-              <span className="font-mono font-bold text-slate-800 w-7 text-center">
-                {pageSetup.systemSpacing}
-              </span>
-              <button
-                type="button"
-                aria-label="Increase staff gap"
-                data-testid="quick-gap-increase"
-                onClick={() =>
-                  onUpdateScoreInfo({
-                    pageSetup: {
-                      ...pageSetup,
-                      staffSpacing: Math.min(160, pageSetup.staffSpacing + 8),
-                      systemSpacing: Math.min(180, pageSetup.systemSpacing + 8),
-                    },
-                  })
-                }
-                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
-                title="Increase vertical gap between staves and systems"
-              >
-                +
-              </button>
-            </div>
-
-            {/* Margins quick toggle (reclaims page space immediately) */}
-            <button
-              type="button"
-              data-testid="quick-margins-toggle"
-              onClick={() => {
-                const isNarrow = pageSetup.margins.leftMm <= 6;
-                const nextMm = isNarrow ? 12 : 5;
-                onUpdateScoreInfo({
-                  pageSetup: {
-                    ...pageSetup,
-                    margins: { topMm: nextMm, bottomMm: nextMm, leftMm: nextMm, rightMm: nextMm },
-                  },
-                });
-              }}
-              className={`px-2 py-1 rounded border font-semibold cursor-pointer ${
-                pageSetup.margins.leftMm <= 6
-                  ? 'border-blue-400 bg-blue-50 text-blue-700'
-                  : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200'
-              }`}
-              title="Toggle Narrow (5mm) vs Standard (12mm) page margins"
-            >
-              Margins: {pageSetup.margins.leftMm}mm
-            </button>
-
-            {/* Compact Fit Preset */}
-            <button
-              type="button"
-              data-testid="quick-compact-fit"
-              onClick={() =>
-                onUpdateScoreInfo({
-                  pageSetup: {
-                    ...pageSetup,
-                    staffScale: 0.85,
-                    systemSpacing: 18,
-                    staffSpacing: 12,
-                    headerCompactness: 'compact',
-                    headerSpacing: 6,
-                    margins: { topMm: 5, bottomMm: 5, leftMm: 5, rightMm: 5 },
-                  },
-                  fonts: {
-                    ...fonts,
-                    title: { ...fonts.title, sizePt: 14 },
-                    subtitle: { ...fonts.subtitle, sizePt: 10 },
-                    composer: { ...fonts.composer, sizePt: 9 },
-                    lyricist: { ...fonts.lyricist, sizePt: 9 },
-                  },
-                })
-              }
-              className="px-2 py-1 rounded border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold cursor-pointer"
-              title="Shrink title & margins and enlarge notes to 100%"
-            >
-              Compact Fit
-            </button>
-
-            {/* Drag Guides Toggle */}
-            <button
-              type="button"
-              data-testid="toggle-drag-guides"
-              onClick={() => setShowDragGuides((prev) => !prev)}
-              className={`px-2 py-1 rounded border font-semibold cursor-pointer ${
-                showDragGuides
-                  ? 'border-indigo-400 bg-indigo-50 text-indigo-700'
-                  : 'border-slate-300 bg-slate-50 text-slate-600 hover:bg-slate-200'
-              }`}
-              title="Show/hide draggable handles on the page for margins, header, gaps, and note size"
-            >
-              Drag Guides: {showDragGuides ? 'ON' : 'OFF'}
-            </button>
-
-            {/* Orientation toggle */}
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateScoreInfo({
-                  pageSetup: {
-                    ...pageSetup,
-                    pageWidthMm: pageSetup.pageHeightMm ?? 279.4,
-                    pageHeightMm: pageSetup.pageWidthMm ?? 215.9,
-                  },
-                })
-              }
-              className="px-2 py-1 rounded border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200 font-semibold cursor-pointer"
-              title="Flip Portrait / Landscape"
-            >
-              {(pageSetup.pageWidthMm ?? 215.9) > (pageSetup.pageHeightMm ?? 279.4)
-                ? 'Landscape'
-                : 'Portrait'}
-            </button>
-
-            {/* Music Notation Font selector */}
-            <label className="flex items-center gap-1 pl-1 border-l border-slate-200">
-              <span className="font-semibold text-slate-600">Font:</span>
-              <select
-                aria-label="Music Notation Font"
-                data-testid="quick-music-font-select"
-                value={score.info.musicFont ?? 'bravura'}
+            {/* System Gap Slider (works for 1 staff or multiple staves) */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">System Gap</span>
+                <span className="font-mono font-bold text-blue-700">{pageSetup.systemSpacing}px</span>
+              </div>
+              <input
+                type="range"
+                aria-label="System Gap"
+                data-testid="slider-system-gap"
+                min={4}
+                max={100}
+                step={2}
+                value={pageSetup.systemSpacing}
                 onChange={(e) =>
-                  onUpdateScoreInfo({ musicFont: e.target.value as MusicNotationFont })
+                  onUpdateScoreInfo({
+                    pageSetup: { ...pageSetup, systemSpacing: Number(e.target.value) },
+                  })
                 }
-                className="border border-slate-300 rounded px-1.5 py-0.5 bg-white text-slate-800 font-medium cursor-pointer"
-              >
-                {MUSIC_FONT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                className="w-full h-1.5 accent-blue-600 cursor-pointer"
+              />
+            </label>
+
+            {/* Staff Gap Slider (for multi-staff spacing) */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700">Staff Gap</span>
+                <span className="font-mono font-bold text-blue-700">{pageSetup.staffSpacing}px</span>
+              </div>
+              <input
+                type="range"
+                aria-label="Staff Gap"
+                data-testid="slider-staff-gap"
+                min={0}
+                max={90}
+                step={2}
+                value={pageSetup.staffSpacing}
+                onChange={(e) =>
+                  onUpdateScoreInfo({
+                    pageSetup: { ...pageSetup, staffSpacing: Number(e.target.value) },
+                  })
+                }
+                className="w-full h-1.5 accent-blue-600 cursor-pointer"
+              />
             </label>
           </div>
-        ) : (
-          <div />
         )}
-
-        <div className="flex items-center gap-2 no-print print:hidden">
-          <button
-            type="button"
-            onClick={handleExportPdf}
-            disabled={isExportingPdf}
-            data-testid="export-pdf-button"
-            className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded shadow hover:bg-blue-700 disabled:opacity-60 font-medium text-sm cursor-pointer transition-colors"
-          >
-            <FileDown className="w-4 h-4" />
-            <span>{isExportingPdf ? 'Generating PDF...' : 'Save / Share PDF'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handlePrint}
-            className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded shadow hover:bg-slate-800 font-medium text-sm cursor-pointer transition-colors"
-          >
-            <Printer className="w-4 h-4 text-blue-400" />
-            <span>Print to PDF</span>
-          </button>
-        </div>
       </div>
-
-      {/* Live Drag HUD Tooltip */}
-      {dragHudLabel && (
-        <div
-          data-testid="layout-drag-hud"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-xs font-mono font-bold shadow-lg pointer-events-none no-print print:hidden"
-        >
-          {dragHudLabel}
-        </div>
-      )}
 
       {/* Printable Sheet Pages */}
       {pages.map((page, pageIdx) => (
@@ -544,61 +408,6 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
             paddingRight: `${pageSetup.margins.rightMm}mm`,
           }}
         >
-          {/* Interactive Draggable Margin Guides (never printed/exported) */}
-          {onUpdateScoreInfo && showDragGuides && (
-            <div className="no-print print:hidden pointer-events-none absolute inset-0 z-20">
-              {/* Top Margin Drag Line */}
-              <div
-                data-testid="drag-handle-margin-top"
-                onPointerDown={startLayoutDrag('margin-top')}
-                style={{ top: `${pageSetup.margins.topMm}mm` }}
-                className="pointer-events-auto touch-none absolute left-0 right-0 -translate-y-1/2 h-3 cursor-ns-resize group flex items-center justify-center"
-                title="Drag to adjust Top Margin"
-              >
-                <div className="w-full border-t border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
-                <span className="absolute right-2 -top-2.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 opacity-75 group-hover:opacity-100 select-none">
-                  ↕ Top {pageSetup.margins.topMm}mm
-                </span>
-              </div>
-
-              {/* Bottom Margin Drag Line */}
-              <div
-                data-testid="drag-handle-margin-bottom"
-                onPointerDown={startLayoutDrag('margin-bottom')}
-                style={{ bottom: `${pageSetup.margins.bottomMm}mm` }}
-                className="pointer-events-auto touch-none absolute left-0 right-0 translate-y-1/2 h-3 cursor-ns-resize group flex items-center justify-center"
-                title="Drag to adjust Bottom Margin"
-              >
-                <div className="w-full border-t border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
-                <span className="absolute right-2 top-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 opacity-75 group-hover:opacity-100 select-none">
-                  ↕ Bottom {pageSetup.margins.bottomMm}mm
-                </span>
-              </div>
-
-              {/* Left Margin Drag Line */}
-              <div
-                data-testid="drag-handle-margin-left"
-                onPointerDown={startLayoutDrag('margin-left')}
-                style={{ left: `${pageSetup.margins.leftMm}mm` }}
-                className="pointer-events-auto touch-none absolute top-0 bottom-0 -translate-x-1/2 w-3 cursor-ew-resize group flex items-center justify-center"
-                title="Drag to adjust Left & Right Margins"
-              >
-                <div className="h-full border-l border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
-              </div>
-
-              {/* Right Margin Drag Line */}
-              <div
-                data-testid="drag-handle-margin-right"
-                onPointerDown={startLayoutDrag('margin-right')}
-                style={{ right: `${pageSetup.margins.rightMm}mm` }}
-                className="pointer-events-auto touch-none absolute top-0 bottom-0 translate-x-1/2 w-3 cursor-ew-resize group flex items-center justify-center"
-                title="Drag to adjust Left & Right Margins"
-              >
-                <div className="h-full border-l border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
-              </div>
-            </div>
-          )}
-
           <div className="flex-1 flex flex-col">
             {/* Page 1 Score Header */}
             {pageIdx === 0 && (() => {
@@ -629,31 +438,9 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
               return (
                 <div
                   data-testid="paginated-score-header"
-                  className={`${containerClass} relative`}
+                  className={containerClass}
                   style={{ marginBottom: `${marginBottomPx}px` }}
                 >
-                  {/* Draggable Header Size & Header Gap Handles */}
-                  {onUpdateScoreInfo && showDragGuides && (
-                    <>
-                      <button
-                        type="button"
-                        data-testid="drag-handle-header-size"
-                        onPointerDown={startLayoutDrag('header-size')}
-                        className="no-print print:hidden touch-none absolute -top-1 right-0 z-30 px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[9px] font-bold cursor-nwse-resize select-none"
-                        title="Drag to resize Title & Header text"
-                      >
-                        ⤢ Title {fonts.title.sizePt}pt
-                      </button>
-                      <div
-                        data-testid="drag-handle-header-gap"
-                        onPointerDown={startLayoutDrag('header-gap')}
-                        className="no-print print:hidden touch-none absolute left-1/2 -translate-x-1/2 -bottom-2.5 z-30 px-2 py-0.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-700 text-[9px] font-bold cursor-ns-resize select-none"
-                        title="Drag up/down to adjust Header Gap"
-                      >
-                        ↕ Header Gap
-                      </div>
-                    </>
-                  )}
                   <div className="text-center">
                     <h1 className="text-slate-900" style={getFontStyle(fonts.title, headerTextScale)}>
                       {score.info.title || 'Untitled Score'}
@@ -826,46 +613,6 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                   data-testid="paginated-system"
                   className="relative flex items-stretch"
                 >
-                  {/* Draggable Note Scale Handle on System 1 */}
-                  {onUpdateScoreInfo && showDragGuides && pageIdx === 0 && sysIdx === 0 && (
-                    <button
-                      type="button"
-                      data-testid="drag-handle-note-scale"
-                      onPointerDown={startLayoutDrag('note-scale')}
-                      className="no-print print:hidden touch-none absolute -right-2 top-1/2 -translate-y-1/2 z-30 px-1.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[9px] font-bold cursor-ew-resize select-none shadow-xs"
-                      title="Drag left/right to resize Notes"
-                    >
-                      ↔ {Math.round(pageSetup.staffScale * 100)}%
-                    </button>
-                  )}
-
-                  {/* Draggable System Gap Handle between System 1 and System 2 */}
-                  {onUpdateScoreInfo && showDragGuides && sysIdx === 0 && page.systems.length > 1 && (
-                    <div
-                      data-testid="drag-handle-system-gap"
-                      onPointerDown={startLayoutDrag('system-gap')}
-                      style={{ bottom: `-${Math.max(8, Math.round(pageSetup.systemSpacing / 2) + 6)}px` }}
-                      className="no-print print:hidden touch-none absolute left-1/2 -translate-x-1/2 z-30 px-2 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-700 text-[9px] font-bold cursor-ns-resize select-none"
-                      title="Drag up/down to close or open System Gap"
-                    >
-                      ↕ System Gap ({pageSetup.systemSpacing}px)
-                    </div>
-                  )}
-
-                  {/* Draggable Staff Gap Handle between Staff 1 and Staff 2 in Multi-Staff Systems */}
-                  {onUpdateScoreInfo && showDragGuides && sysIdx === 0 && preparedStaves.length > 1 && (
-                    <div
-                      data-testid="drag-handle-staff-gap"
-                      onPointerDown={startLayoutDrag('staff-gap')}
-                      style={{
-                        top: `${Math.round(preparedStaves[0].renderedHeight + staffSpacing / 2 - 8)}px`,
-                      }}
-                      className="no-print print:hidden touch-none absolute right-6 z-30 px-2 py-0.5 rounded-full bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-700 text-[9px] font-bold cursor-ns-resize select-none"
-                      title="Drag up/down to close or open Staff Gap"
-                    >
-                      ↕ Staff Gap ({pageSetup.staffSpacing}px)
-                    </div>
-                  )}
                   {/* System staves */}
                   <div
                     data-testid="multi-staff-container"
