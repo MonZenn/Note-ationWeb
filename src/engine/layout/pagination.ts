@@ -422,8 +422,10 @@ export function wrapScoreIntoPages(
       columns.push({ beat: b, width: Math.max(Math.round(36 * scale), maxStaffWidth) });
     }
 
-    const hasAnyBar = staffData.some((d) => d.barElement !== null);
-    const barWidth = hasAnyBar ? Math.round(24 * scale) : 0;
+    const barWidth = staffData.reduce((maxW, d) => {
+      if (!d.barElement) return maxW;
+      return Math.max(maxW, Math.round(getElementWidth(d.barElement, undefined, scale)));
+    }, 0);
     const naturalWidth = columns.reduce((sum, c) => sum + c.width, 0) + barWidth;
 
     measuresData.push({
@@ -706,7 +708,7 @@ export function wrapScoreIntoPages(
         }
 
         const barStartX = runningColX;
-        const scaledBarWidth = unit.barWidth * justifyRatio;
+        const scaledBarWidth = Math.max(unit.barWidth, unit.barWidth * justifyRatio);
 
         const isOverlayAnnotation = (el: MusicElement): boolean =>
           el.type === 'text' || el.type === 'tempo' || el.type === 'dynamic' || el.type === 'volta' || el.type === 'flow';
@@ -794,7 +796,7 @@ export function wrapScoreIntoPages(
           }
 
           if (childUnitStaves.barElement) {
-            let barW = Math.max(Math.round(24 * scale), scaledBarWidth);
+            let barW = Math.max(unit.barWidth, scaledBarWidth);
             if (shouldJustify && isLastUnitInSystem) {
               barW = systemWidth - barStartX;
             }
@@ -809,7 +811,7 @@ export function wrapScoreIntoPages(
 
         // Position barline if present
         if (unitStaves.barElement) {
-          let barW = Math.max(Math.round(24 * scale), scaledBarWidth);
+          let barW = Math.max(unit.barWidth, scaledBarWidth);
           if (shouldJustify && isLastUnitInSystem) {
             barW = systemWidth - barStartX;
           }

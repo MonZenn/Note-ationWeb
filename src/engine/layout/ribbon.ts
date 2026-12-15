@@ -387,14 +387,18 @@ export function computeSynchronizedScoreLayout(
         }
       }
 
-      const anyHasBar = staffMeasureData.some((d) => d.hasEndingBar);
-      const barWidth = 24;
-      currentMeasureStartX = barStartX + (anyHasBar ? barWidth : 0);
+      const barWidth = staffMeasureData.reduce((maxW, d) => {
+        if (!d.barElement) return maxW;
+        return Math.max(maxW, getElementWidth(d.barElement));
+      }, 0);
+      currentMeasureStartX = barStartX + barWidth;
     } else {
       // Empty measure or bar-only measure
-      const anyHasBar = staffMeasureData.some((d) => d.hasEndingBar);
-      if (anyHasBar) {
-        const barWidth = 24;
+      const barWidth = staffMeasureData.reduce((maxW, d) => {
+        if (!d.barElement) return maxW;
+        return Math.max(maxW, getElementWidth(d.barElement));
+      }, 0);
+      if (barWidth > 0) {
         for (let sIdx = 0; sIdx < score.staves.length; sIdx++) {
           const sData = staffMeasureData[sIdx];
           if (sData.barElement) {

@@ -472,11 +472,14 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                               const y1 = Math.round(staffTopOffsets[gapIdx] + centerY + 20 * scale);
                               const y2 = Math.round(staffTopOffsets[gapIdx + 1] + centerY - 20 * scale);
 
+                              const heavyStroke = 3.5 * scale;
+                              const lightStroke = 1.5 * scale;
+
                               if (barType === 'double') {
                                 return (
                                   <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 8} y1={y1} x2={bp.x + 8} y2={y2} stroke="#0f172a" strokeWidth="1.5" data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 13} y1={y1} x2={bp.x + 13} y2={y2} stroke="#0f172a" strokeWidth="1.5" data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 8 * scale} y1={y1} x2={bp.x + 8 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 13 * scale} y1={y1} x2={bp.x + 13 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
                                   </g>
                                 );
                               }
@@ -508,25 +511,25 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                               if (barType === 'repeat-start') {
                                 return (
                                   <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 5} y1={y1} x2={bp.x + 5} y2={y2} stroke="#0f172a" strokeWidth="3.5" data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 10} y1={y1} x2={bp.x + 10} y2={y2} stroke="#0f172a" strokeWidth="1.5" data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 5 * scale} y1={y1} x2={bp.x + 5 * scale} y2={y2} stroke="#0f172a" strokeWidth={heavyStroke} data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 10 * scale} y1={y1} x2={bp.x + 10 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
                                   </g>
                                 );
                               }
                               if (barType === 'repeat-end') {
                                 return (
                                   <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 10} y1={y1} x2={bp.x + 10} y2={y2} stroke="#0f172a" strokeWidth="1.5" data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 14} y1={y1} x2={bp.x + 14} y2={y2} stroke="#0f172a" strokeWidth="3.5" data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 10 * scale} y1={y1} x2={bp.x + 10 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 14 * scale} y1={y1} x2={bp.x + 14 * scale} y2={y2} stroke="#0f172a" strokeWidth={heavyStroke} data-testid="system-barline-connector" />
                                   </g>
                                 );
                               }
                               if (barType === 'repeat-both') {
                                 return (
                                   <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 8} y1={y1} x2={bp.x + 8} y2={y2} stroke="#0f172a" strokeWidth="1.5" data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 12} y1={y1} x2={bp.x + 12} y2={y2} stroke="#0f172a" strokeWidth="3.5" data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 16} y1={y1} x2={bp.x + 16} y2={y2} stroke="#0f172a" strokeWidth="1.5" data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 8 * scale} y1={y1} x2={bp.x + 8 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 12 * scale} y1={y1} x2={bp.x + 12 * scale} y2={y2} stroke="#0f172a" strokeWidth={heavyStroke} data-testid="system-barline-connector" />
+                                    <line x1={bp.x + 16 * scale} y1={y1} x2={bp.x + 16 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
                                   </g>
                                 );
                               }
@@ -534,12 +537,12 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                               return (
                                 <line
                                   key={`conn-${bp.element.id}-gap-${gapIdx}`}
-                                  x1={bp.x + 10}
+                                  x1={bp.x + 10 * scale}
                                   y1={y1}
-                                  x2={bp.x + 10}
+                                  x2={bp.x + 10 * scale}
                                   y2={y2}
                                   stroke="#0f172a"
-                                  strokeWidth="1.5"
+                                  strokeWidth={lightStroke}
                                   data-testid="system-barline-connector"
                                 />
                               );

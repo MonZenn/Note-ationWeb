@@ -370,6 +370,14 @@ export function getElementWidth(element: MusicElement, lyricToken?: string, scal
   let baseWidth = 36;
   switch (element.type) {
     case 'bar':
+      if (element.barType === 'repeat-both') {
+        baseWidth = 34;
+      } else if (element.barType === 'repeat-start') {
+        baseWidth = 30;
+      } else {
+        baseWidth = 24;
+      }
+      break;
     case 'volta':
       baseWidth = 24;
       break;

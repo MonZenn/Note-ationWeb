@@ -552,18 +552,20 @@ export const ElementSvg: React.FC<Props> = ({
   if (element.type === 'bar') {
     const topY = centerY - (STAFF_HEIGHT * scale) / 2;
     const bottomY = centerY + (STAFF_HEIGHT * scale) / 2;
-    const dotRadius = 2;
+    const dotRadius = 2 * scale;
     const dotTopY = centerY - 5 * scale;
     const dotBottomY = centerY + 5 * scale;
+    const heavyStroke = 3.5 * scale;
+    const lightStroke = 1.5 * scale;
 
     if (element.barType === 'repeat-start') {
       return (
         <g transform={`translate(${x}, 0)`} data-testid="bar-element">
           <g data-testid="bar-repeat-start">
-            <line x1={5} y1={topY} x2={5} y2={bottomY} stroke="#0f172a" strokeWidth="3.5" />
-            <line x1={10} y1={topY} x2={10} y2={bottomY} stroke="#0f172a" strokeWidth="1.5" />
-            <circle cx={15} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={15} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <line x1={5 * scale} y1={topY} x2={5 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={heavyStroke} />
+            <line x1={10 * scale} y1={topY} x2={10 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
+            <circle cx={15 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <circle cx={15 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
           </g>
         </g>
       );
@@ -573,10 +575,10 @@ export const ElementSvg: React.FC<Props> = ({
       return (
         <g transform={`translate(${x}, 0)`} data-testid="bar-element">
           <g data-testid="bar-repeat-end">
-            <circle cx={5} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={5} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <line x1={10} y1={topY} x2={10} y2={bottomY} stroke="#0f172a" strokeWidth="1.5" />
-            <line x1={14} y1={topY} x2={14} y2={bottomY} stroke="#0f172a" strokeWidth="3.5" />
+            <circle cx={5 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <circle cx={5 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <line x1={10 * scale} y1={topY} x2={10 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
+            <line x1={14 * scale} y1={topY} x2={14 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={heavyStroke} />
           </g>
         </g>
       );
@@ -586,13 +588,13 @@ export const ElementSvg: React.FC<Props> = ({
       return (
         <g transform={`translate(${x}, 0)`} data-testid="bar-element">
           <g data-testid="bar-repeat-both">
-            <circle cx={4} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={4} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <line x1={8} y1={topY} x2={8} y2={bottomY} stroke="#0f172a" strokeWidth="1.5" />
-            <line x1={12} y1={topY} x2={12} y2={bottomY} stroke="#0f172a" strokeWidth="3.5" />
-            <line x1={16} y1={topY} x2={16} y2={bottomY} stroke="#0f172a" strokeWidth="1.5" />
-            <circle cx={20} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={20} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <circle cx={4 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <circle cx={4 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <line x1={8 * scale} y1={topY} x2={8 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
+            <line x1={12 * scale} y1={topY} x2={12 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={heavyStroke} />
+            <line x1={16 * scale} y1={topY} x2={16 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
+            <circle cx={20 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <circle cx={20 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
           </g>
         </g>
       );
@@ -628,8 +630,8 @@ export const ElementSvg: React.FC<Props> = ({
       return (
         <g transform={`translate(${x}, 0)`} data-testid="bar-element">
           <g data-testid="bar-double">
-            <line x1={8} y1={topY} x2={8} y2={bottomY} stroke="#0f172a" strokeWidth="1.5" />
-            <line x1={13} y1={topY} x2={13} y2={bottomY} stroke="#0f172a" strokeWidth="1.5" />
+            <line x1={8 * scale} y1={topY} x2={8 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
+            <line x1={13 * scale} y1={topY} x2={13 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
           </g>
         </g>
       );
@@ -637,7 +639,7 @@ export const ElementSvg: React.FC<Props> = ({
 
     return (
       <g transform={`translate(${x}, 0)`} data-testid="bar-element">
-        <line x1={10} y1={topY} x2={10} y2={bottomY} stroke="#0f172a" strokeWidth="1.5" />
+        <line x1={10 * scale} y1={topY} x2={10 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
       </g>
     );
   }
