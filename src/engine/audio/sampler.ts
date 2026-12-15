@@ -24,8 +24,8 @@ function buildToneJsBuffers(folder: string, map: Record<string, string>): Record
 }
 
 /**
- * Genuine studio-recorded orchestral multi-samples (VSCO-2 CE / Philharmonia Orchestra)
- * for core orchestral instruments. Dramatically warmer and more realistic than General MIDI soundfonts.
+ * Genuine studio-recorded orchestral multi-samples (VSCO-2 CE / Philharmonia Orchestra).
+ * Leading silence / pre-attack ramp is trimmed on decode so notes speak tightly on the beat (0ms lag).
  */
 const STUDIO_ORCHESTRAL_SAMPLES: Partial<
   Record<
@@ -35,6 +35,8 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       decayTime: number;
       lpfCutoffHz?: number;
       volume: number;
+      trimThreshold: number;
+      bowedStringEq?: 'violin' | 'viola' | 'cello';
     }
   >
 > = {
@@ -54,9 +56,11 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       A6: 'A6',
       C7: 'C7',
     }),
-    decayTime: 0.28,
-    lpfCutoffHz: 5600,
-    volume: 114,
+    decayTime: 0.24,
+    volume: 118,
+    // Skip MP3 padding + slow initial pre-bow ramp so 8th/16th notes speak right on the beat
+    trimThreshold: 0.045,
+    bowedStringEq: 'violin',
   },
   viola: {
     buffers: buildToneJsBuffers('violin', {
@@ -70,9 +74,10 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       G5: 'G5',
       A5: 'A5',
     }),
-    decayTime: 0.3,
-    lpfCutoffHz: 4200,
-    volume: 112,
+    decayTime: 0.26,
+    volume: 114,
+    trimThreshold: 0.04,
+    bowedStringEq: 'viola',
   },
   cello: {
     buffers: buildToneJsBuffers('cello', {
@@ -90,9 +95,10 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       G4: 'G4',
       A4: 'A4',
     }),
-    decayTime: 0.32,
-    lpfCutoffHz: 4600,
-    volume: 116,
+    decayTime: 0.28,
+    volume: 118,
+    trimThreshold: 0.04,
+    bowedStringEq: 'cello',
   },
   flute: {
     buffers: buildToneJsBuffers('flute', {
@@ -107,9 +113,10 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       A6: 'A6',
       C7: 'C7',
     }),
-    decayTime: 0.22,
-    lpfCutoffHz: 7000,
+    decayTime: 0.2,
+    lpfCutoffHz: 7500,
     volume: 112,
+    trimThreshold: 0.03,
   },
   piccolo: {
     buffers: buildToneJsBuffers('flute', {
@@ -121,9 +128,10 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       A6: 'A6',
       C7: 'C7',
     }),
-    decayTime: 0.18,
-    lpfCutoffHz: 8500,
+    decayTime: 0.16,
+    lpfCutoffHz: 9000,
     volume: 108,
+    trimThreshold: 0.03,
   },
   trumpet: {
     buffers: buildToneJsBuffers('trumpet', {
@@ -139,9 +147,9 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       A5: 'A5',
       C6: 'C6',
     }),
-    decayTime: 0.22,
-    lpfCutoffHz: 6500,
-    volume: 108,
+    decayTime: 0.2,
+    volume: 110,
+    trimThreshold: 0.035,
   },
   tuba: {
     buffers: buildToneJsBuffers('tuba', {
@@ -154,9 +162,10 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       'A#3': 'As3',
       D4: 'D4',
     }),
-    decayTime: 0.28,
-    lpfCutoffHz: 3200,
+    decayTime: 0.25,
+    lpfCutoffHz: 3500,
     volume: 118,
+    trimThreshold: 0.03,
   },
   harp: {
     buffers: buildToneJsBuffers('harp', {
@@ -174,6 +183,7 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
     }),
     decayTime: 0.65,
     volume: 116,
+    trimThreshold: 0.015,
   },
   'pipe-organ': {
     buffers: buildToneJsBuffers('organ', {
@@ -188,8 +198,9 @@ const STUDIO_ORCHESTRAL_SAMPLES: Partial<
       C5: 'C5',
       C6: 'C6',
     }),
-    decayTime: 0.35,
+    decayTime: 0.3,
     volume: 110,
+    trimThreshold: 0.025,
   },
 };
 
@@ -221,12 +232,130 @@ function canUseNetworkSampler(ctx: AudioContext): boolean {
 function getSampleStorage() {
   try {
     if (typeof caches !== 'undefined') {
-      return CacheStorage('note-ation-studio-samples-v2');
+      return CacheStorage('note-ation-studio-samples-v3');
     }
   } catch {
     // Fallback to HTTP storage in private browsing / restricted origins
   }
   return HttpStorage;
+}
+
+/**
+ * Trims leading silence and slow pre-attack ramp from a decoded AudioBuffer so
+ * orchestral samples speak right on the beat with zero latency relative to Piano.
+ */
+function trimLeadingSilence(
+  ctx: AudioContext,
+  buffer: AudioBuffer,
+  threshold: number
+): AudioBuffer {
+  const numChannels = buffer.numberOfChannels;
+  const length = buffer.length;
+  const sampleRate = buffer.sampleRate;
+
+  // Find peak amplitude so threshold scales cleanly with quieter/louder recordings
+  let peak = 0;
+  for (let ch = 0; ch < numChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < length; i += 4) {
+      const a = Math.abs(data[i]);
+      if (a > peak) peak = a;
+    }
+  }
+  if (peak < 1e-4) return buffer;
+
+  const effectiveThreshold = peak * threshold;
+  let firstActive = 0;
+  outer: for (let i = 0; i < length; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      if (Math.abs(buffer.getChannelData(ch)[i]) >= effectiveThreshold) {
+        firstActive = i;
+        break outer;
+      }
+    }
+  }
+
+  // Keep a tiny 6ms lead-in and apply a smooth 6ms micro-fade-in to prevent clicks
+  const leadInSamples = Math.floor(sampleRate * 0.006);
+  const startIdx = Math.max(0, firstActive - leadInSamples);
+  if (startIdx <= 64 || startIdx >= length - Math.floor(sampleRate * 0.1)) {
+    return buffer;
+  }
+
+  const newLength = length - startIdx;
+  const trimmed = ctx.createBuffer(numChannels, newLength, sampleRate);
+  const fadeSamples = Math.min(leadInSamples, newLength);
+
+  for (let ch = 0; ch < numChannels; ch++) {
+    const src = buffer.getChannelData(ch);
+    const dst = trimmed.getChannelData(ch);
+    for (let i = 0; i < newLength; i++) {
+      let s = src[startIdx + i];
+      if (i < fadeSamples) {
+        s *= i / fadeSamples;
+      }
+      dst[i] = s;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Shapes solo violin / viola / cello with real wooden body resonance and singing
+ * bowed-string rosin presence (~2.8kHz–7kHz) so violin sounds unmistakably like a
+ * solo concert violin instead of a muffled flute.
+ */
+function createBowedStringBus(
+  ctx: AudioContext,
+  destination: AudioNode,
+  kind: 'violin' | 'viola' | 'cello'
+): AudioNode {
+  if (typeof ctx.createBiquadFilter !== 'function') return destination;
+  try {
+    const body = ctx.createBiquadFilter();
+    body.type = 'peaking';
+    body.frequency.setValueAtTime(kind === 'cello' ? 220 : kind === 'viola' ? 360 : 520, ctx.currentTime);
+    body.Q.setValueAtTime(1.3, ctx.currentTime);
+    body.gain.setValueAtTime(kind === 'cello' ? 3.0 : 2.5, ctx.currentTime);
+
+    const presence = ctx.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.setValueAtTime(kind === 'cello' ? 1800 : kind === 'viola' ? 2300 : 2900, ctx.currentTime);
+    presence.Q.setValueAtTime(1.1, ctx.currentTime);
+    presence.gain.setValueAtTime(kind === 'violin' ? 5.0 : 3.5, ctx.currentTime);
+
+    const bowSheen = ctx.createBiquadFilter();
+    bowSheen.type = 'highshelf';
+    bowSheen.frequency.setValueAtTime(kind === 'cello' ? 4500 : 6200, ctx.currentTime);
+    bowSheen.gain.setValueAtTime(kind === 'violin' ? 4.5 : 2.5, ctx.currentTime);
+
+    body.connect(presence);
+    presence.connect(bowSheen);
+    bowSheen.connect(destination);
+    return body;
+  } catch {
+    return destination;
+  }
+}
+
+async function fetchAndTrimBuffers(
+  ctx: AudioContext,
+  urlMap: Record<string, string>,
+  storage: { fetch: (url: string) => Promise<{ status: number; arrayBuffer: () => Promise<ArrayBuffer> }> },
+  trimThreshold: number
+): Promise<Record<string, AudioBuffer>> {
+  const entries = Object.entries(urlMap);
+  const decoded: Record<string, AudioBuffer> = {};
+  await Promise.all(
+    entries.map(async ([note, url]) => {
+      const resp = await storage.fetch(url);
+      if (resp.status >= 400) return;
+      const arr = await resp.arrayBuffer();
+      const rawBuf = await ctx.decodeAudioData(arr.slice(0));
+      decoded[note] = trimLeadingSilence(ctx, rawBuf, trimThreshold);
+    })
+  );
+  return decoded;
 }
 
 function normalizeSamplerKey(instrument: InstrumentType): string {
@@ -276,12 +405,18 @@ export function ensureSamplerLoaded(
         });
       } else if (STUDIO_ORCHESTRAL_SAMPLES[instrument]) {
         const cfg = STUDIO_ORCHESTRAL_SAMPLES[instrument]!;
+        const trimmedBuffers = await fetchAndTrimBuffers(ctx, cfg.buffers, storage, cfg.trimThreshold);
+        if (Object.keys(trimmedBuffers).length === 0) {
+          throw new Error(`No samples decoded for ${instrument}`);
+        }
+        const targetDest = cfg.bowedStringEq
+          ? createBowedStringBus(ctx, destination, cfg.bowedStringEq)
+          : destination;
         instance = Sampler(ctx, {
-          buffers: cfg.buffers,
+          buffers: trimmedBuffers,
           decayTime: cfg.decayTime,
           lpfCutoffHz: cfg.lpfCutoffHz,
-          destination,
-          storage,
+          destination: targetDest,
           volume: cfg.volume,
         });
       } else {
