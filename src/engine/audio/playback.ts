@@ -315,8 +315,22 @@ export function computeScoreMeasureSequence(score: Score): number[] {
   let repeatStartMeasure = 0;
   let repeatPass = 1;
   let activeVolta: number[] | null = null;
+  const triggeredRepeatEnds = new Set<number>();
   let iterations = 0;
   const maxIterations = Math.max(100, numMeasures * 8);
+
+  // Helper: check if the volta block starting at `fromIdx` ends with a repeat-end barline
+  // before another volta or repeat-start begins (e.g. `|: Chorus | [1. V1 :| [2. V2 :|`).
+  const voltaBlockHasRepeatEnd = (fromIdx: number): boolean => {
+    for (let k = fromIdx; k < numMeasures; k++) {
+      if (k > fromIdx && (mergedMeasures[k].voltaEndings || mergedMeasures[k].isRepeatStart)) {
+        return false;
+      }
+      if (mergedMeasures[k].isRepeatEnd) return true;
+    }
+    return false;
+  };
+  let activeVoltaHasRepeatEnd = false;
 
   // Musical Flow Navigation state (D.S. / D.C. / Coda / Fine)
   let hasFlowJumped = false;
@@ -333,6 +347,7 @@ export function computeScoreMeasureSequence(score: Score): number[] {
 
     if (mInfo.voltaEndings) {
       activeVolta = mInfo.voltaEndings;
+      activeVoltaHasRepeatEnd = voltaBlockHasRepeatEnd(currentMeasure);
     }
 
     const shouldPlay = !activeVolta || activeVolta.includes(repeatPass);
@@ -357,6 +372,7 @@ export function computeScoreMeasureSequence(score: Score): number[] {
         flowJumpActive = false;
         flowTarget = null;
         activeVolta = null;
+        activeVoltaHasRepeatEnd = false;
         currentMeasure = codaMeasure !== -1 ? codaMeasure : currentMeasure + 1;
         continue;
       }
@@ -364,29 +380,35 @@ export function computeScoreMeasureSequence(score: Score): number[] {
       // 3. Senza repetizione: repeat barlines do NOT loop on jump pass
       if (mInfo.isRepeatEnd) {
         activeVolta = null;
+        activeVoltaHasRepeatEnd = false;
         currentMeasure++;
         continue;
       }
     } else {
-      // Normal pass: handle repeat barlines
-      if (mInfo.isRepeatEnd) {
-        if (repeatPass === 1) {
-          repeatPass = 2;
+      // Normal pass: handle repeat barlines ONLY when this measure was actually played
+      if (mInfo.isRepeatEnd && shouldPlay) {
+        if (!triggeredRepeatEnds.has(currentMeasure)) {
+          triggeredRepeatEnds.add(currentMeasure);
+          repeatPass++;
           activeVolta = null;
+          activeVoltaHasRepeatEnd = false;
           currentMeasure = repeatStartMeasure;
           continue;
         } else {
           const hasNextVolta = mergedMeasures
             .slice(currentMeasure + 1)
-            .some((m) => m.voltaEndings && m.voltaEndings.includes(2));
-          repeatPass = hasNextVolta ? 2 : 1;
+            .some((m) => m.voltaEndings && m.voltaEndings.includes(repeatPass));
+          if (!hasNextVolta) {
+            repeatPass = 1;
+            repeatStartMeasure = currentMeasure + 1;
+          }
           activeVolta = null;
-          repeatStartMeasure = currentMeasure + 1;
+          activeVoltaHasRepeatEnd = false;
         }
       }
 
       // Normal pass: check flow jump triggers (D.S. / D.C.) if not jumped yet
-      if (!hasFlowJumped) {
+      if (!hasFlowJumped && shouldPlay) {
         const hasDsCoda = mInfo.flowMarks.includes('ds-al-coda');
         const hasDsFine = mInfo.flowMarks.includes('ds-al-fine');
         const hasDcCoda = mInfo.flowMarks.includes('dc-al-coda');
@@ -398,6 +420,7 @@ export function computeScoreMeasureSequence(score: Score): number[] {
           flowTarget = hasDsCoda || hasDcCoda ? 'coda' : 'fine';
           repeatPass = 2; // Senza repetizione: skip 1st endings
           activeVolta = null;
+          activeVoltaHasRepeatEnd = false;
 
           if (hasDsCoda || hasDsFine) {
             currentMeasure = segnoMeasure !== -1 ? segnoMeasure : 0;
@@ -409,7 +432,8 @@ export function computeScoreMeasureSequence(score: Score): number[] {
       }
     }
 
-    if (activeVolta && !activeVolta.includes(1) && shouldPlay) {
+    // For a final open volta ending (e.g. [2. without a trailing :|), clear volta state once entered
+    if (activeVolta && !activeVolta.includes(1) && shouldPlay && !activeVoltaHasRepeatEnd) {
       activeVolta = null;
       repeatPass = 1;
       repeatStartMeasure = currentMeasure + 1;
