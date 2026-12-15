@@ -317,6 +317,7 @@ export interface ScoreFontsConfig {
 }
 
 export type HeaderCompactness = 'compact' | 'standard' | 'spacious';
+export type MusicNotationFont = 'bravura' | 'leland' | 'petaluma' | 'classic';
 
 export interface PageSetupConfig {
   staffScale: number;
@@ -352,6 +353,7 @@ export interface ScoreInfo {
   autoBeaming?: boolean;
   connectStaves?: boolean;
   fonts?: Partial<ScoreFontsConfig>;
+  musicFont?: MusicNotationFont;
   pageSetup?: Partial<PageSetupConfig>;
 }
 

@@ -1,7 +1,7 @@
 import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType, ClefType, AccidentalType } from '../../types/score';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
 import { parseChordToMidi } from '../../utils/chordUtils';
-import { playTone, stopAllGlissando } from './synth';
+import { playTone, stopAllAudio, preloadInstruments } from './synth';
 
 export const DYNAMIC_GAINS: Record<DynamicMark, number> = {
   ppp: 0.20,
@@ -1097,6 +1097,7 @@ export class ScorePlaybackScheduler {
   ): void {
     this.stop();
     this.isRunning = true;
+    preloadInstruments(score.staves.map((s) => s.instrument || 'piano'));
 
     let onEnd: (() => void) | undefined;
     let onTick: ((staffIndex: number, elementIndex: number) => void) | undefined;
@@ -1206,6 +1207,6 @@ export class ScorePlaybackScheduler {
     this.isRunning = false;
     this.activeTimeouts.forEach(t => clearTimeout(t));
     this.activeTimeouts = [];
-    stopAllGlissando();
+    stopAllAudio();
   }
 }

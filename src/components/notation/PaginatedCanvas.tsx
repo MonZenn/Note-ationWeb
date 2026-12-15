@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { Score, FontSetting } from '../../types/score';
+import { Score, ScoreInfo, FontSetting, MusicNotationFont } from '../../types/score';
 import {
   wrapScoreIntoPages,
   computeJustifiedStaffElementPositions,
@@ -16,6 +16,7 @@ import {
   computeStaffLyricsLayout,
   calculatePitchY,
 } from '../../engine/layout/geometry';
+import { MUSIC_FONT_OPTIONS } from '../../utils/musicGlyphs';
 import { StaffSvg } from './StaffSvg';
 import { Printer, FileDown } from 'lucide-react';
 import { exportSheetPagesToPdf } from '../../engine/export/pdfExport';
@@ -23,6 +24,7 @@ import { exportSheetPagesToPdf } from '../../engine/export/pdfExport';
 interface Props {
   score: Score;
   playbackCursor?: { staffIndex: number; elementIndex: number } | null;
+  onUpdateScoreInfo?: (updates: Partial<ScoreInfo>) => void;
 }
 
 function getFontStyle(setting: FontSetting, scale = 1.0): React.CSSProperties {
@@ -34,7 +36,7 @@ function getFontStyle(setting: FontSetting, scale = 1.0): React.CSSProperties {
   };
 }
 
-export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
+export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpdateScoreInfo }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const fonts = resolveScoreFonts(score.info?.fonts);
   const pageSetup = resolvePageSetup(score.info?.pageSetup);
@@ -115,26 +117,148 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
       data-testid="paginated-scroll-container"
       className="flex-1 overflow-y-auto bg-slate-200 p-8 flex flex-col items-center gap-6 print:bg-white print:p-0 print:overflow-visible"
     >
-      {/* Print & Direct PDF Export Buttons */}
-      <div className="flex justify-end gap-2 no-print print:hidden" style={{ width: `${pageDims.widthPx}px` }}>
-        <button
-          type="button"
-          onClick={handleExportPdf}
-          disabled={isExportingPdf}
-          data-testid="export-pdf-button"
-          className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded shadow hover:bg-blue-700 disabled:opacity-60 font-medium text-sm cursor-pointer transition-colors"
-        >
-          <FileDown className="w-4 h-4" />
-          <span>{isExportingPdf ? 'Generating PDF...' : 'Save / Share PDF'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={handlePrint}
-          className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded shadow hover:bg-slate-800 font-medium text-sm cursor-pointer transition-colors"
-        >
-          <Printer className="w-4 h-4 text-blue-400" />
-          <span>Print to PDF</span>
-        </button>
+      {/* Live Page Layout Quick Bar + Print & PDF Export Buttons */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 no-print print:hidden"
+        style={{ width: `${pageDims.widthPx}px` }}
+      >
+        {onUpdateScoreInfo ? (
+          <div
+            className="flex flex-wrap items-center gap-2 bg-white/95 border border-slate-300 rounded-lg px-2.5 py-1.5 shadow-sm text-xs"
+            data-testid="page-quick-layout-bar"
+          >
+            {/* Note Scale +/- */}
+            <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+              <span className="font-semibold text-slate-600">Notes:</span>
+              <button
+                type="button"
+                aria-label="Decrease note size"
+                onClick={() =>
+                  onUpdateScoreInfo({
+                    pageSetup: {
+                      ...pageSetup,
+                      staffScale: Math.max(0.4, Math.round((pageSetup.staffScale - 0.1) * 100) / 100),
+                    },
+                  })
+                }
+                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+              >
+                −
+              </button>
+              <span className="font-mono font-bold text-slate-800 w-10 text-center">
+                {Math.round(pageSetup.staffScale * 100)}%
+              </span>
+              <button
+                type="button"
+                aria-label="Increase note size"
+                onClick={() =>
+                  onUpdateScoreInfo({
+                    pageSetup: {
+                      ...pageSetup,
+                      staffScale: Math.min(1.6, Math.round((pageSetup.staffScale + 0.1) * 100) / 100),
+                    },
+                  })
+                }
+                className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+
+            {/* Compact Fit Preset */}
+            <button
+              type="button"
+              data-testid="quick-compact-fit"
+              onClick={() =>
+                onUpdateScoreInfo({
+                  pageSetup: {
+                    ...pageSetup,
+                    staffScale: 1.0,
+                    systemSpacing: 36,
+                    staffSpacing: 34,
+                    headerCompactness: 'compact',
+                    headerSpacing: 8,
+                    margins: { topMm: 7, bottomMm: 7, leftMm: 7, rightMm: 7 },
+                  },
+                  fonts: {
+                    ...fonts,
+                    title: { ...fonts.title, sizePt: 16 },
+                    subtitle: { ...fonts.subtitle, sizePt: 11 },
+                    composer: { ...fonts.composer, sizePt: 10 },
+                    lyricist: { ...fonts.lyricist, sizePt: 10 },
+                  },
+                })
+              }
+              className="px-2 py-1 rounded border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold cursor-pointer"
+              title="Shrink title & margins and enlarge notes to 100%"
+            >
+              Compact Fit
+            </button>
+
+            {/* Orientation toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateScoreInfo({
+                  pageSetup: {
+                    ...pageSetup,
+                    pageWidthMm: pageSetup.pageHeightMm ?? 279.4,
+                    pageHeightMm: pageSetup.pageWidthMm ?? 215.9,
+                  },
+                })
+              }
+              className="px-2 py-1 rounded border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200 font-semibold cursor-pointer"
+              title="Flip Portrait / Landscape"
+            >
+              {(pageSetup.pageWidthMm ?? 215.9) > (pageSetup.pageHeightMm ?? 279.4)
+                ? 'Landscape'
+                : 'Portrait'}
+            </button>
+
+            {/* Music Notation Font selector */}
+            <label className="flex items-center gap-1 pl-1 border-l border-slate-200">
+              <span className="font-semibold text-slate-600">Font:</span>
+              <select
+                aria-label="Music Notation Font"
+                data-testid="quick-music-font-select"
+                value={score.info.musicFont ?? 'bravura'}
+                onChange={(e) =>
+                  onUpdateScoreInfo({ musicFont: e.target.value as MusicNotationFont })
+                }
+                className="border border-slate-300 rounded px-1.5 py-0.5 bg-white text-slate-800 font-medium cursor-pointer"
+              >
+                {MUSIC_FONT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : (
+          <div />
+        )}
+
+        <div className="flex items-center gap-2 no-print print:hidden">
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={isExportingPdf}
+            data-testid="export-pdf-button"
+            className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded shadow hover:bg-blue-700 disabled:opacity-60 font-medium text-sm cursor-pointer transition-colors"
+          >
+            <FileDown className="w-4 h-4" />
+            <span>{isExportingPdf ? 'Generating PDF...' : 'Save / Share PDF'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="flex items-center gap-2 bg-slate-900 text-white px-4 py-2 rounded shadow hover:bg-slate-800 font-medium text-sm cursor-pointer transition-colors"
+          >
+            <Printer className="w-4 h-4 text-blue-400" />
+            <span>Print to PDF</span>
+          </button>
+        </div>
       </div>
 
       {/* Printable Sheet Pages */}
@@ -400,6 +524,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                             fullStaffElements={fullStaff.elements}
                             scale={pageSetup.staffScale}
                             fonts={fonts}
+                            musicFont={score.info.musicFont ?? 'bravura'}
                             autoBeaming={score.info.autoBeaming === true}
                             isPageView={true}
                             svgHeightOverride={renderedHeight}

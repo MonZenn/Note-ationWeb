@@ -1,5 +1,30 @@
 @import "tailwindcss";
 
+/* Open-source SMuFL standard music engraving fonts (SIL OFL 1.1) */
+@font-face {
+  font-family: 'Bravura';
+  src: url('https://cdn.jsdelivr.net/npm/@vexflow-fonts/bravura/bravura.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Leland';
+  src: url('https://cdn.jsdelivr.net/npm/@vexflow-fonts/leland/leland.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Petaluma';
+  src: url('https://cdn.jsdelivr.net/npm/@vexflow-fonts/petaluma/petaluma.woff2') format('woff2');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme {
   --font-serif: Georgia, "Times New Roman", "Palatino", serif;
 }

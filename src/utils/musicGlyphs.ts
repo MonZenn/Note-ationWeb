@@ -73,3 +73,75 @@ export const REST_GLYPHS: Record<number, string> = {
 
 export const SVG_GLYPHS = MUSIC_GLYPHS;
 
+export const SMUFL_GLYPHS = {
+  // Clefs
+  trebleClef: '\uE050',
+  bassClef: '\uE062',
+  cClef: '\uE05C',
+  // Noteheads
+  noteheadWhole: '\uE0A2',
+  noteheadHalf: '\uE0A3',
+  noteheadBlack: '\uE0A4',
+  // Accidentals
+  flat: '\uE260',
+  natural: '\uE261',
+  sharp: '\uE262',
+  doubleSharp: '\uE263',
+  doubleFlat: '\uE264',
+  // Time signatures
+  timeSigCommon: '\uE08A',
+  timeSigCut: '\uE08B',
+  // Rests
+  restWhole: '\uE4E3',
+  restHalf: '\uE4E4',
+  restQuarter: '\uE4E5',
+  rest8th: '\uE4E6',
+  rest16th: '\uE4E7',
+  rest32nd: '\uE4E8',
+  rest64th: '\uE4E9',
+  rest128th: '\uE4EA',
+  rest256th: '\uE4EB',
+} as const;
+
+export const SMUFL_REST_BY_DURATION: Record<number, string> = {
+  1: SMUFL_GLYPHS.restWhole,
+  2: SMUFL_GLYPHS.restHalf,
+  4: SMUFL_GLYPHS.restQuarter,
+  8: SMUFL_GLYPHS.rest8th,
+  16: SMUFL_GLYPHS.rest16th,
+  32: SMUFL_GLYPHS.rest32nd,
+  64: SMUFL_GLYPHS.rest64th,
+  128: SMUFL_GLYPHS.rest128th,
+  256: SMUFL_GLYPHS.rest256th,
+};
+
+export function toSmuflTimeDigits(value: number): string {
+  return String(value)
+    .split('')
+    .map((ch) => {
+      const d = Number(ch);
+      return Number.isInteger(d) && d >= 0 && d <= 9 ? String.fromCharCode(0xe080 + d) : ch;
+    })
+    .join('');
+}
+
+export const MUSIC_FONT_OPTIONS: Array<{
+  id: import('../types/score').MusicNotationFont;
+  label: string;
+  description: string;
+}> = [
+  { id: 'bravura', label: 'Bravura', description: 'Standard classical engraving (Dorico / Steinberg SMuFL)' },
+  { id: 'leland', label: 'Leland', description: 'Clean modern publishing engraving (MuseScore 4 SMuFL)' },
+  { id: 'petaluma', label: 'Petaluma', description: 'Handwritten jazz & lead-sheet calligraphy (SMuFL)' },
+  { id: 'classic', label: 'Classic Vector', description: 'Built-in offline geometric vector glyphs' },
+];
+
+export function getSmuflFontFamily(
+  musicFont?: import('../types/score').MusicNotationFont
+): string | null {
+  if (musicFont === 'bravura') return 'Bravura, serif';
+  if (musicFont === 'leland') return 'Leland, serif';
+  if (musicFont === 'petaluma') return 'Petaluma, serif';
+  return null;
+}
+

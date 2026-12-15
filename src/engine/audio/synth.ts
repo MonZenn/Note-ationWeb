@@ -1,5 +1,11 @@
 import { ClefType, AccidentalType, InstrumentType, NoteheadType } from '../../types/score';
 import { diatonicOffsetToMidi, midiToFrequency } from '../../utils/pitchUtils';
+import {
+  preloadScoreInstruments,
+  tryPlaySampledNote,
+  stopAllSampledNotes,
+  resetSamplersForTesting,
+} from './sampler';
 
 let audioCtx: AudioContext | null = null;
 let masterBusNode: AudioNode | null = null;
@@ -113,8 +119,24 @@ export function getAudioContext(): AudioContext | null {
 
 export function resetAudioContextForTesting(): void {
   stopAllGlissando();
+  resetSamplersForTesting();
   audioCtx = null;
   masterBusNode = null;
+}
+
+export function preloadInstruments(instruments: InstrumentType[]): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    preloadScoreInstruments(ctx, instruments, getMasterBus(ctx));
+  } catch {
+    // Ignore in environments without Web Audio
+  }
+}
+
+export function stopAllAudio(): void {
+  stopAllGlissando();
+  stopAllSampledNotes();
 }
 
 /**
@@ -245,12 +267,27 @@ export function playTone(
 
     lastPitchByInstrument[inst] = { midi, time: now + totalDurationSec };
 
+    const isStringInstrument = inst === 'violin' || inst === 'viola' || inst === 'cello';
+    const isDiamondHarmonic = notehead === 'diamond' && isStringInstrument;
+
+    // Prefer genuine studio-recorded acoustic instrument samples (SplendidGrandPiano / MusyngKite)
+    // whenever loaded, falling back instantaneously to the Web Audio synth while downloading or offline.
+    if (!isGlissandoHead && !isTrill && !isMordent && !isTurn && !isDiamondHarmonic) {
+      if (
+        tryPlaySampledNote(ctx, getMasterBus(ctx), midi, durationSec, inst, vol, {
+          isSlurred,
+          isTenuto,
+        })
+      ) {
+        return;
+      }
+    }
+
     const masterGain = ctx.createGain();
     masterGain.connect(getMasterBus(ctx));
 
     // Check if diamond harmonic on string instruments (violin, viola, cello)
-    const isStringInstrument = inst === 'violin' || inst === 'viola' || inst === 'cello';
-    if (notehead === 'diamond' && isStringInstrument) {
+    if (isDiamondHarmonic) {
       // Touch-4th harmonic = fundamental * 4 (2 octaves higher / 24 semitones)
       const harmonicFreq = midiToFrequency(midi) * 4;
       const osc = ctx.createOscillator();

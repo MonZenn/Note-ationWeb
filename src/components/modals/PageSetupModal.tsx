@@ -6,6 +6,7 @@ import {
   ScoreFontsConfig,
   ScoreFontCategory,
   FontSetting,
+  MusicNotationFont,
 } from '../../types/score';
 import {
   DEFAULT_PAGE_SETUP,
@@ -14,13 +15,14 @@ import {
   resolveScoreFonts,
   computeScoreHeaderHeight,
 } from '../../engine/layout/geometry';
+import { MUSIC_FONT_OPTIONS } from '../../utils/musicGlyphs';
 import { X, Sliders, Type, RotateCcw, Check } from 'lucide-react';
 
 export interface PageSetupModalProps {
   isOpen: boolean;
   onClose: () => void;
   scoreInfo: ScoreInfo;
-  onSave: (pageSetup: PageSetupConfig, fonts: ScoreFontsConfig) => void;
+  onSave: (pageSetup: PageSetupConfig, fonts: ScoreFontsConfig, musicFont?: MusicNotationFont) => void;
 }
 
 export const FONT_CATEGORIES: { key: ScoreFontCategory; label: string; sample: string }[] = [
@@ -101,6 +103,17 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
     const resolved = resolvePageSetup(scoreInfo.pageSetup);
     return String(resolved.headerSpacing ?? 24);
   });
+  const [pageWidthMm, setPageWidthMm] = useState<number>(() => {
+    const resolved = resolvePageSetup(scoreInfo.pageSetup);
+    return resolved.pageWidthMm ?? 215.9;
+  });
+  const [pageHeightMm, setPageHeightMm] = useState<number>(() => {
+    const resolved = resolvePageSetup(scoreInfo.pageSetup);
+    return resolved.pageHeightMm ?? 279.4;
+  });
+  const [musicFont, setMusicFont] = useState<MusicNotationFont>(
+    () => scoreInfo.musicFont ?? 'bravura'
+  );
   const [fonts, setFonts] = useState<ScoreFontsConfig>(() =>
     resolveScoreFonts(scoreInfo.fonts)
   );
@@ -119,6 +132,9 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
       setStaffSpacingInput(String(resolvedPage.staffSpacing));
       setHeaderCompactness(resolvedPage.headerCompactness ?? 'standard');
       setHeaderSpacingInput(String(resolvedPage.headerSpacing ?? 24));
+      setPageWidthMm(resolvedPage.pageWidthMm ?? 215.9);
+      setPageHeightMm(resolvedPage.pageHeightMm ?? 279.4);
+      setMusicFont(scoreInfo.musicFont ?? 'bravura');
       setMarginsInput({
         topMm: String(resolvedPage.margins.topMm),
         bottomMm: String(resolvedPage.margins.bottomMm),
@@ -249,12 +265,34 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
     setHeaderSpacingInput(String(defaultSpacing));
   };
 
+  const handleMaximizeReadability = () => {
+    setStaffScale(1.0);
+    setSystemSpacingInput('36');
+    setStaffSpacingInput('34');
+    setHeaderCompactness('compact');
+    setHeaderSpacingInput('8');
+    setMarginsInput({ topMm: '7', bottomMm: '7', leftMm: '7', rightMm: '7' });
+    setFonts((prev) => ({
+      ...prev,
+      title: { ...prev.title, sizePt: 16 },
+      subtitle: { ...prev.subtitle, sizePt: 11 },
+      composer: { ...prev.composer, sizePt: 10 },
+      lyricist: { ...prev.lyricist, sizePt: 10 },
+    }));
+    if (selectedCategory === 'title') setFontSizeInput('16');
+    else if (selectedCategory === 'subtitle') setFontSizeInput('11');
+    else if (selectedCategory === 'composer' || selectedCategory === 'lyricist') setFontSizeInput('10');
+  };
+
   const handleResetDefaults = () => {
     setStaffScale(DEFAULT_PAGE_SETUP.staffScale);
     setSystemSpacingInput(String(DEFAULT_PAGE_SETUP.systemSpacing));
     setStaffSpacingInput(String(DEFAULT_PAGE_SETUP.staffSpacing));
     setHeaderCompactness(DEFAULT_PAGE_SETUP.headerCompactness ?? 'standard');
     setHeaderSpacingInput(String(DEFAULT_PAGE_SETUP.headerSpacing ?? 24));
+    setPageWidthMm(DEFAULT_PAGE_SETUP.pageWidthMm ?? 215.9);
+    setPageHeightMm(DEFAULT_PAGE_SETUP.pageHeightMm ?? 279.4);
+    setMusicFont('bravura');
     setMarginsInput({
       topMm: String(DEFAULT_PAGE_SETUP.margins.topMm),
       bottomMm: String(DEFAULT_PAGE_SETUP.margins.bottomMm),
@@ -333,8 +371,8 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
       staffSpacing: finalStaffSpacing,
       headerSpacing: finalHeaderSpacing,
       headerCompactness,
-      pageWidthMm: DEFAULT_PAGE_SETUP.pageWidthMm,
-      pageHeightMm: DEFAULT_PAGE_SETUP.pageHeightMm,
+      pageWidthMm,
+      pageHeightMm,
       margins: {
         topMm: finalTopMm,
         bottomMm: finalBottomMm,
@@ -351,7 +389,7 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
       },
     };
 
-    onSave(finalPageSetup, finalFonts);
+    onSave(finalPageSetup, finalFonts, musicFont);
     onClose();
   };
 
@@ -425,6 +463,61 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
         <div className="p-6 overflow-y-auto flex-1 flex flex-col gap-6">
           {activeTab === 'sizing' ? (
             <div className="flex flex-col gap-6">
+              {/* One-Click Readability Preset + Paper Size */}
+              <div className="bg-blue-50/70 rounded-lg p-3.5 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-blue-900 uppercase tracking-wide">
+                    Quick Layout Optimization
+                  </div>
+                  <p className="text-xs text-blue-800/80 mt-0.5">
+                    Shrinks margins &amp; title header so notes are larger and easier to read on every page.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="preset-maximize-readability"
+                  onClick={handleMaximizeReadability}
+                  className="shrink-0 px-3 py-1.5 rounded bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-colors cursor-pointer"
+                >
+                  Maximize Note Readability
+                </button>
+              </div>
+
+              {/* Paper Size & Orientation */}
+              <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
+                <div className="text-xs font-bold text-slate-700 uppercase tracking-wide mb-2">
+                  Paper Size &amp; Orientation
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { label: 'US Letter (Portrait)', w: 215.9, h: 279.4 },
+                    { label: 'A4 (Portrait)', w: 210, h: 297 },
+                    { label: 'US Letter (Landscape)', w: 279.4, h: 215.9 },
+                    { label: 'A4 (Landscape)', w: 297, h: 210 },
+                  ].map((paper) => {
+                    const isSelected =
+                      Math.abs(pageWidthMm - paper.w) < 1 && Math.abs(pageHeightMm - paper.h) < 1;
+                    return (
+                      <button
+                        key={paper.label}
+                        type="button"
+                        onClick={() => {
+                          setPageWidthMm(paper.w);
+                          setPageHeightMm(paper.h);
+                        }}
+                        className={`px-2.5 py-1 text-xs rounded border transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-blue-600 text-white border-blue-600 font-bold'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {paper.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Score Scale Section */}
               <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
                 <div className="flex items-center justify-between mb-2">
@@ -760,6 +853,34 @@ export const PageSetupModal: React.FC<PageSetupModalProps> = ({
             </div>
           ) : (
             <div className="flex flex-col gap-6">
+              {/* Music Notation Engraving Font Selector */}
+              <div className="bg-slate-50 rounded-lg p-4 border border-slate-200">
+                <label
+                  htmlFor="music-notation-font"
+                  className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-2"
+                >
+                  Music Notation Font (Notes, Clefs, Rests &amp; Time Signatures)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" id="music-notation-font">
+                  {MUSIC_FONT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`music-font-${opt.id}`}
+                      onClick={() => setMusicFont(opt.id)}
+                      className={`text-left p-2.5 rounded border transition-colors cursor-pointer ${
+                        musicFont === opt.id
+                          ? 'bg-blue-50 border-blue-600 ring-1 ring-blue-600'
+                          : 'bg-white border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900">{opt.label}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{opt.description}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Category Selector */}
               <div>
                 <label

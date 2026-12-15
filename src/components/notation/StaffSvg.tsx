@@ -40,7 +40,7 @@ import { GhostNoteSvg } from './GhostNoteSvg';
 import { InlineLyricInput, LyricAdvanceType } from './InlineLyricInput';
 import { InkOverlaySvg } from './InkOverlaySvg';
 import { RecognizedInkAction } from '../../engine/ink/musicInkRecognizer';
-import { MUSIC_GLYPHS } from '../../utils/musicGlyphs';
+import { MUSIC_GLYPHS, SMUFL_GLYPHS, getSmuflFontFamily } from '../../utils/musicGlyphs';
 
 interface Props {
   staff?: Staff;
@@ -71,6 +71,7 @@ interface Props {
   fullStaffElements?: MusicElement[];
   scale?: number;
   fonts?: ScoreFontsConfig;
+  musicFont?: import('../../types/score').MusicNotationFont;
   autoBeaming?: boolean;
   isPageView?: boolean;
   activeLyricInput?: ActiveLyricInput | null;
@@ -118,6 +119,7 @@ export const StaffSvg: React.FC<Props> = ({
   fullStaffElements,
   scale = 1.0,
   fonts,
+  musicFont,
   autoBeaming = false,
   isPageView = false,
   activeLyricInput,
@@ -1140,33 +1142,65 @@ export const StaffSvg: React.FC<Props> = ({
       ))}
 
       {/* Initial Clef Label */}
-      {effectiveStaff.initialClef === 'percussion' ? (
-        <path
-          d={MUSIC_GLYPHS.percussionClef}
-          transform={`translate(8, ${centerY - 20 * scale}) scale(${scale})`}
-          fill="#334155"
-          data-testid="initial-clef"
-        />
-      ) : (
-        <text
-          x={12}
-          y={
+      {(() => {
+        const smuflFamily = getSmuflFontFamily(musicFont);
+        if (effectiveStaff.initialClef === 'percussion') {
+          return (
+            <path
+              d={MUSIC_GLYPHS.percussionClef}
+              transform={`translate(8, ${centerY - 20 * scale}) scale(${scale})`}
+              fill="#334155"
+              data-testid="initial-clef"
+            />
+          );
+        }
+        if (smuflFamily) {
+          const glyph =
             effectiveStaff.initialClef === 'treble'
-              ? centerY + 25 * scale
+              ? SMUFL_GLYPHS.trebleClef
               : effectiveStaff.initialClef === 'bass'
-              ? centerY + 12 * scale
-              : effectiveStaff.initialClef === 'tenor'
-              ? centerY + 5 * scale
-              : centerY + 15 * scale
-          }
-          fontSize={scale === 1 ? (effectiveStaff.initialClef === 'treble' ? '78' : '62') : `${(effectiveStaff.initialClef === 'treble' ? 78 : 62) * scale}px`}
-          fontWeight="bold"
-          fill="#334155"
-          data-testid="initial-clef"
-        >
-          {effectiveStaff.initialClef === 'treble' ? '𝄞' : effectiveStaff.initialClef === 'bass' ? '𝄢' : '𝄡'}
-        </text>
-      )}
+              ? SMUFL_GLYPHS.bassClef
+              : SMUFL_GLYPHS.cClef;
+          const clefY =
+            effectiveStaff.initialClef === 'treble'
+              ? centerY + 10 * scale
+              : effectiveStaff.initialClef === 'bass' || effectiveStaff.initialClef === 'tenor'
+              ? centerY - 10 * scale
+              : centerY;
+          return (
+            <text
+              x={12}
+              y={clefY}
+              fontFamily={smuflFamily}
+              fontSize={`${40 * scale}px`}
+              fill="#334155"
+              data-testid="initial-clef"
+            >
+              {glyph}
+            </text>
+          );
+        }
+        return (
+          <text
+            x={12}
+            y={
+              effectiveStaff.initialClef === 'treble'
+                ? centerY + 25 * scale
+                : effectiveStaff.initialClef === 'bass'
+                ? centerY + 12 * scale
+                : effectiveStaff.initialClef === 'tenor'
+                ? centerY + 5 * scale
+                : centerY + 15 * scale
+            }
+            fontSize={scale === 1 ? (effectiveStaff.initialClef === 'treble' ? '78' : '62') : `${(effectiveStaff.initialClef === 'treble' ? 78 : 62) * scale}px`}
+            fontWeight="bold"
+            fill="#334155"
+            data-testid="initial-clef"
+          >
+            {effectiveStaff.initialClef === 'treble' ? '𝄞' : effectiveStaff.initialClef === 'bass' ? '𝄢' : '𝄡'}
+          </text>
+        );
+      })()}
 
       {/* Render Musical Elements (Voice 1 / Primary) */}
       {positionedElements.map(({ element, x, width: itemWidth }, idx) => {
@@ -1318,6 +1352,7 @@ export const StaffSvg: React.FC<Props> = ({
                 Math.round(x + (elemWidth ?? 0)) >= Math.round(width) - 2
               }
               textYOffset={smartTextYOffset}
+              musicFont={musicFont}
             />
           </g>
         );
@@ -1378,6 +1413,7 @@ export const StaffSvg: React.FC<Props> = ({
                   width={elemWidth}
                   scale={scale}
                   fonts={fonts}
+                  musicFont={musicFont}
                   beamInfo={
                     beamInfo
                       ? {

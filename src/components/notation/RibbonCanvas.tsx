@@ -282,6 +282,7 @@ export const RibbonCanvas: React.FC<Props> = ({
                 isActive={idx === activeStaffIndex}
                 centerY={Math.round(50 * staffScale)}
                 scale={staffScale}
+                musicFont={score.info.musicFont ?? 'bravura'}
                 width={canvasWidth}
                 cursorIndex={idx === activeStaffIndex ? cursorIndex : 0}
                 pitchOffset={pitchOffset}

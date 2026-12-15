@@ -1,5 +1,5 @@
 import React from 'react';
-import { MusicElement, ClefType, TempoBaseDuration, ScoreFontsConfig } from '../../types/score';
+import { MusicElement, ClefType, TempoBaseDuration, ScoreFontsConfig, MusicNotationFont } from '../../types/score';
 
 import {
   calculatePitchY,
@@ -10,7 +10,14 @@ import {
   KEY_SIGNATURE_OFFSETS,
   getBarlineLayout,
 } from '../../engine/layout/geometry';
-import { REST_GLYPHS, MUSIC_GLYPHS } from '../../utils/musicGlyphs';
+import {
+  REST_GLYPHS,
+  MUSIC_GLYPHS,
+  SMUFL_GLYPHS,
+  SMUFL_REST_BY_DURATION,
+  toSmuflTimeDigits,
+  getSmuflFontFamily,
+} from '../../utils/musicGlyphs';
 
 export { getEffectiveStemDirection };
 
@@ -34,6 +41,7 @@ interface Props {
   isPageView?: boolean;
   isFlushRightBar?: boolean;
   textYOffset?: number;
+  musicFont?: MusicNotationFont;
 }
 
 export const ElementSvg: React.FC<Props> = ({
@@ -52,7 +60,9 @@ export const ElementSvg: React.FC<Props> = ({
   isPageView = false,
   isFlushRightBar = false,
   textYOffset = 0,
+  musicFont,
 }) => {
+  const smuflFamily = getSmuflFontFamily(musicFont);
 
   if (element.type === 'note') {
     const isHollow = element.duration <= 2;
@@ -130,18 +140,76 @@ export const ElementSvg: React.FC<Props> = ({
 
               {/* Accidental */}
               {pitch.accidental === 'sharp' && (
-                <text x={accidentalX} y={y + 5 * noteheadScale} fontSize={`${Math.round(14 * noteheadScale)}px`} fill="#0f172a">
-                  ♯
-                </text>
+                smuflFamily ? (
+                  <text
+                    x={accidentalX}
+                    y={y}
+                    fontFamily={smuflFamily}
+                    fontSize={`${Math.round(40 * noteheadScale)}px`}
+                    fill="#0f172a"
+                  >
+                    {SMUFL_GLYPHS.sharp}
+                  </text>
+                ) : (
+                  <text x={accidentalX} y={y + 5 * noteheadScale} fontSize={`${Math.round(14 * noteheadScale)}px`} fill="#0f172a">
+                    ♯
+                  </text>
+                )
               )}
               {pitch.accidental === 'flat' && (
-                <text x={accidentalX} y={y + 4 * noteheadScale} fontSize={`${Math.round(14 * noteheadScale)}px`} fill="#0f172a">
-                  ♭
-                </text>
+                smuflFamily ? (
+                  <text
+                    x={accidentalX}
+                    y={y}
+                    fontFamily={smuflFamily}
+                    fontSize={`${Math.round(40 * noteheadScale)}px`}
+                    fill="#0f172a"
+                  >
+                    {SMUFL_GLYPHS.flat}
+                  </text>
+                ) : (
+                  <text x={accidentalX} y={y + 4 * noteheadScale} fontSize={`${Math.round(14 * noteheadScale)}px`} fill="#0f172a">
+                    ♭
+                  </text>
+                )
               )}
               {pitch.accidental === 'natural' && (
-                <text x={accidentalX} y={y + 5 * noteheadScale} fontSize={`${Math.round(14 * noteheadScale)}px`} fill="#0f172a">
-                  ♮
+                smuflFamily ? (
+                  <text
+                    x={accidentalX}
+                    y={y}
+                    fontFamily={smuflFamily}
+                    fontSize={`${Math.round(40 * noteheadScale)}px`}
+                    fill="#0f172a"
+                  >
+                    {SMUFL_GLYPHS.natural}
+                  </text>
+                ) : (
+                  <text x={accidentalX} y={y + 5 * noteheadScale} fontSize={`${Math.round(14 * noteheadScale)}px`} fill="#0f172a">
+                    ♮
+                  </text>
+                )
+              )}
+              {pitch.accidental === 'double-sharp' && (
+                <text
+                  x={accidentalX}
+                  y={smuflFamily ? y : y + 5 * noteheadScale}
+                  fontFamily={smuflFamily || undefined}
+                  fontSize={`${Math.round((smuflFamily ? 40 : 14) * noteheadScale)}px`}
+                  fill="#0f172a"
+                >
+                  {smuflFamily ? SMUFL_GLYPHS.doubleSharp : '𝄪'}
+                </text>
+              )}
+              {pitch.accidental === 'double-flat' && (
+                <text
+                  x={accidentalX}
+                  y={smuflFamily ? y : y + 4 * noteheadScale}
+                  fontFamily={smuflFamily || undefined}
+                  fontSize={`${Math.round((smuflFamily ? 40 : 14) * noteheadScale)}px`}
+                  fill="#0f172a"
+                >
+                  {smuflFamily ? SMUFL_GLYPHS.doubleFlat : '𝄫'}
                 </text>
               )}
 
@@ -235,6 +303,25 @@ export const ElementSvg: React.FC<Props> = ({
                       strokeWidth={isHollow ? 1.8 * voiceScale : 1.2 * voiceScale}
                       data-testid="notehead-chant"
                     />
+                  );
+                }
+                if (smuflFamily) {
+                  const headGlyph = isWhole
+                    ? SMUFL_GLYPHS.noteheadWhole
+                    : isHollow
+                    ? SMUFL_GLYPHS.noteheadHalf
+                    : SMUFL_GLYPHS.noteheadBlack;
+                  return (
+                    <text
+                      x={noteheadCenterX - 5.6 * noteheadScale}
+                      y={y}
+                      fontFamily={smuflFamily}
+                      fontSize={`${40 * noteheadScale}px`}
+                      fill="#0f172a"
+                      data-testid="notehead-standard"
+                    >
+                      {headGlyph}
+                    </text>
                   );
                 }
                 return (
@@ -512,18 +599,31 @@ export const ElementSvg: React.FC<Props> = ({
           />
         )}
         {!isWholeRest && !isHalfRest && (
-          <path
-            d={restPath}
-            transform={
-              voice === 'voice-2'
-                ? `translate(0, ${yOffset}) scale(0.7)`
-                : yOffset !== 0
-                ? `translate(0, ${yOffset})`
-                : undefined
-            }
-            fill="#0f172a"
-            data-testid={`rest-${element.duration}`}
-          />
+          smuflFamily ? (
+            <text
+              x={3 * scale}
+              y={centerY + voiceOffset}
+              fontFamily={smuflFamily}
+              fontSize={`${40 * restScale}px`}
+              fill="#0f172a"
+              data-testid={`rest-${element.duration}`}
+            >
+              {SMUFL_REST_BY_DURATION[element.duration] || SMUFL_GLYPHS.restQuarter}
+            </text>
+          ) : (
+            <path
+              d={restPath}
+              transform={
+                voice === 'voice-2'
+                  ? `translate(0, ${yOffset}) scale(0.7)`
+                  : yOffset !== 0
+                  ? `translate(0, ${yOffset})`
+                  : undefined
+              }
+              fill="#0f172a"
+              data-testid={`rest-${element.duration}`}
+            />
+          )
         )}
         {element.dots > 0 &&
           Array.from({ length: element.dots }).map((_, dotIdx) => (
@@ -762,6 +862,34 @@ export const ElementSvg: React.FC<Props> = ({
       );
     }
 
+    if (smuflFamily) {
+      const smuflClef =
+        element.clefType === 'treble'
+          ? SMUFL_GLYPHS.trebleClef
+          : element.clefType === 'bass'
+          ? SMUFL_GLYPHS.bassClef
+          : SMUFL_GLYPHS.cClef;
+      const smuflClefY =
+        element.clefType === 'treble'
+          ? centerY + 10 * scale
+          : element.clefType === 'bass' || element.clefType === 'tenor'
+          ? centerY - 10 * scale
+          : centerY;
+      return (
+        <g transform={`translate(${x}, 0)`} data-testid="inline-clef">
+          <text
+            x={2 * scale}
+            y={smuflClefY}
+            fontFamily={smuflFamily}
+            fontSize={`${40 * scale}px`}
+            fill="#0f172a"
+          >
+            {smuflClef}
+          </text>
+        </g>
+      );
+    }
+
     const clefGlyphs: Record<string, string> = {
       treble: '𝄞',
       bass: '𝄢',
@@ -831,40 +959,50 @@ export const ElementSvg: React.FC<Props> = ({
         {cancelIndices.map((offsetIdx, idx) => {
           const offset = cancelOffsetList[offsetIdx % cancelOffsetList.length];
           const pitchY = calculatePitchY(centerY, offset, scale);
-          const yPos = pitchY + 4 * scale;
+          const yPos = smuflFamily ? pitchY : pitchY + 4 * scale;
           return (
             <text
               key={`cancel-${idx}`}
               x={2 * scale + idx * 9 * scale}
               y={yPos}
-              fontSize={`${Math.round(14 * scale)}px`}
+              fontFamily={smuflFamily || undefined}
+              fontSize={`${Math.round((smuflFamily ? 40 : 14) * scale)}px`}
               fill="#475569"
               data-testid="cancellation-natural"
               data-cancel-pitch-index={offsetIdx}
             >
-              ♮
+              {smuflFamily ? SMUFL_GLYPHS.natural : '♮'}
             </text>
           );
         })}
 
         {/* Render active key accidentals */}
         {count === 0 && effectiveCancelCount === 0 ? (
-          <text x={8 * scale} y={centerY + 4 * scale} fontSize={`${Math.round(14 * scale)}px`} fill="#64748b">♮</text>
+          <text
+            x={8 * scale}
+            y={smuflFamily ? centerY : centerY + 4 * scale}
+            fontFamily={smuflFamily || undefined}
+            fontSize={`${Math.round((smuflFamily ? 40 : 14) * scale)}px`}
+            fill="#64748b"
+          >
+            {smuflFamily ? SMUFL_GLYPHS.natural : '♮'}
+          </text>
         ) : (
           Array.from({ length: count }).map((_, idx) => {
             const offset = offsetList[idx % offsetList.length];
             const pitchY = calculatePitchY(centerY, offset, scale);
-            const yPos = pitchY + (isFlat ? 4 * scale : 5 * scale);
+            const yPos = smuflFamily ? pitchY : pitchY + (isFlat ? 4 * scale : 5 * scale);
             const startX = 2 * scale + (effectiveCancelCount * 9 * scale);
             return (
               <text
                 key={idx}
                 x={startX + idx * 9 * scale}
                 y={yPos}
-                fontSize={`${Math.round(14 * scale)}px`}
+                fontFamily={smuflFamily || undefined}
+                fontSize={`${Math.round((smuflFamily ? 40 : 14) * scale)}px`}
                 fill="#0f172a"
               >
-                {symbol}
+                {smuflFamily ? (isFlat ? SMUFL_GLYPHS.flat : SMUFL_GLYPHS.sharp) : symbol}
               </text>
             );
           })
@@ -878,8 +1016,16 @@ export const ElementSvg: React.FC<Props> = ({
     if (element.symbol === 'common') {
       return (
         <g transform={`translate(${x}, 0)`} data-testid="inline-time-common">
-          <text x={12 * scale} y={centerY + 6 * scale} fontSize={`${Math.round(20 * scale)}px`} fontWeight="bold" fill="#0f172a" textAnchor="middle">
-            C
+          <text
+            x={12 * scale}
+            y={smuflFamily ? centerY : centerY + 6 * scale}
+            fontFamily={smuflFamily || undefined}
+            fontSize={`${Math.round((smuflFamily ? 40 : 20) * scale)}px`}
+            fontWeight={smuflFamily ? 'normal' : 'bold'}
+            fill="#0f172a"
+            textAnchor="middle"
+          >
+            {smuflFamily ? SMUFL_GLYPHS.timeSigCommon : 'C'}
           </text>
         </g>
       );
@@ -887,19 +1033,43 @@ export const ElementSvg: React.FC<Props> = ({
     if (element.symbol === 'cut') {
       return (
         <g transform={`translate(${x}, 0)`} data-testid="inline-time-cut">
-          <text x={12 * scale} y={centerY + 6 * scale} fontSize={`${Math.round(20 * scale)}px`} fontWeight="bold" fill="#0f172a" textAnchor="middle">
-            ₵
+          <text
+            x={12 * scale}
+            y={smuflFamily ? centerY : centerY + 6 * scale}
+            fontFamily={smuflFamily || undefined}
+            fontSize={`${Math.round((smuflFamily ? 40 : 20) * scale)}px`}
+            fontWeight={smuflFamily ? 'normal' : 'bold'}
+            fill="#0f172a"
+            textAnchor="middle"
+          >
+            {smuflFamily ? SMUFL_GLYPHS.timeSigCut : '₵'}
           </text>
         </g>
       );
     }
     return (
       <g transform={`translate(${x}, 0)`} data-testid="inline-time">
-        <text x={12 * scale} y={centerY - 3 * scale} fontSize={`${Math.round(14 * scale)}px`} fontWeight="bold" fill="#0f172a" textAnchor="middle">
-          {element.numerator}
+        <text
+          x={12 * scale}
+          y={smuflFamily ? centerY - 10 * scale : centerY - 3 * scale}
+          fontFamily={smuflFamily || undefined}
+          fontSize={`${Math.round((smuflFamily ? 40 : 14) * scale)}px`}
+          fontWeight={smuflFamily ? 'normal' : 'bold'}
+          fill="#0f172a"
+          textAnchor="middle"
+        >
+          {smuflFamily ? toSmuflTimeDigits(element.numerator) : element.numerator}
         </text>
-        <text x={12 * scale} y={centerY + 13 * scale} fontSize={`${Math.round(14 * scale)}px`} fontWeight="bold" fill="#0f172a" textAnchor="middle">
-          {element.denominator}
+        <text
+          x={12 * scale}
+          y={smuflFamily ? centerY + 10 * scale : centerY + 13 * scale}
+          fontFamily={smuflFamily || undefined}
+          fontSize={`${Math.round((smuflFamily ? 40 : 14) * scale)}px`}
+          fontWeight={smuflFamily ? 'normal' : 'bold'}
+          fill="#0f172a"
+          textAnchor="middle"
+        >
+          {smuflFamily ? toSmuflTimeDigits(element.denominator) : element.denominator}
         </text>
       </g>
     );

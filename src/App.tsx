@@ -21,7 +21,7 @@ import { TupletDialog } from './components/modals/TupletDialog';
 import { TextCategory, TextElement, TempoElement, KeySignatureElement, BarType, NoteElement } from './types/score';
 import { useKeyboardShortcuts, EntryState } from './hooks/useKeyboardShortcuts';
 import { ScorePlaybackScheduler } from './engine/audio/playback';
-import { playPitchAudition, unlockAudioContext } from './engine/audio/synth';
+import { playPitchAudition, unlockAudioContext, preloadInstruments } from './engine/audio/synth';
 import { getStaffContextAt } from './utils/pitchUtils';
 import { getMeasureIndexAtCursor } from './engine/layout/measureUtils';
 import { getActiveKeyAndClefAtMeasure } from './engine/layout/geometry';
@@ -399,8 +399,14 @@ export default function App() {
     })
   );
 
+  const scoreInstrumentKey = state.present.staves.map((s) => s.instrument || 'piano').join(',');
+  useEffect(() => {
+    preloadInstruments(state.present.staves.map((s) => s.instrument || 'piano'));
+  }, [scoreInstrumentKey]);
+
   const handlePlayToggle = () => {
     unlockAudioContext();
+    preloadInstruments(state.present.staves.map((s) => s.instrument || 'piano'));
     if (isPlaying) {
       playbackScheduler.stop();
       setIsPlaying(false);
@@ -1056,7 +1062,16 @@ export default function App() {
           }}
         />
       ) : (
-        <PaginatedCanvas score={state.present} playbackCursor={playbackCursor} />
+        <PaginatedCanvas
+          score={state.present}
+          playbackCursor={playbackCursor}
+          onUpdateScoreInfo={(updates) =>
+            dispatch({
+              type: 'UPDATE_SCORE_INFO',
+              info: { ...state.present.info, ...updates },
+            })
+          }
+        />
       )}
 
       <ScoreInfoModal
@@ -1070,10 +1085,15 @@ export default function App() {
         isOpen={isPageSetupOpen}
         onClose={() => setIsPageSetupOpen(false)}
         scoreInfo={state.present.info}
-        onSave={(pageSetup, fonts) =>
+        onSave={(pageSetup, fonts, musicFont) =>
           dispatch({
             type: 'UPDATE_SCORE_INFO',
-            info: { ...state.present.info, pageSetup, fonts },
+            info: {
+              ...state.present.info,
+              pageSetup,
+              fonts,
+              ...(musicFont ? { musicFont } : {}),
+            },
           })
         }
       />

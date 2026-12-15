@@ -1,4 +1,5 @@
-const CACHE_NAME = 'note-ation-pwa-runtime-v3';
+const CACHE_NAME = 'note-ation-pwa-runtime-v4';
+const SAMPLE_CACHE_PREFIX = 'note-ation-studio-samples';
 const APP_SHELL = [
   './',
   './index.html',
@@ -23,7 +24,11 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        Promise.all(
+          keys
+            .filter((k) => k !== CACHE_NAME && !k.startsWith(SAMPLE_CACHE_PREFIX))
+            .map((k) => caches.delete(k))
+        )
       )
       .then(() => self.clients.claim())
       .catch(() => {})
