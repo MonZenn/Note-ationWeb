@@ -198,10 +198,12 @@ export const InkOverlaySvg: React.FC<Props> = ({
     const pt = getLocalPoint(e);
 
     if (drawTool === 'move') {
-      // Find touched element if any (used once to lock selection when no range is pre-selected)
+      // Find touched musical element if any (skip chord/text/tempo overlays so touching a note
+      // under a chord symbol always grabs the note itself!)
       let touchedIdx: number | undefined;
       let bestDist = 26 * scale;
       positionedElements.forEach((item, idx) => {
+        if (item.element.type === 'text' || item.element.type === 'tempo') return;
         const cx = getElementVisualCenterX(item.element, item.x);
         const dist = Math.abs(pt.x - cx);
         if (dist < bestDist) {

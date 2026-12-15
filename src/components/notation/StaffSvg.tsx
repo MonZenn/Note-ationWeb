@@ -190,6 +190,11 @@ export const StaffSvg: React.FC<Props> = ({
     let targetIdx = 0;
     for (let i = 0; i < positionedElements.length; i++) {
       const elem = positionedElements[i];
+      // Skip zero-width chord/text/tempo overlays so clicking or drag-selecting
+      // never traps the cursor or selection box on an overlay instead of the note underneath.
+      if (elem.width === 0 && (elem.element.type === 'text' || elem.element.type === 'tempo')) {
+        continue;
+      }
       if (clickX >= elem.x + elem.width / 2) {
         targetIdx = i + 1;
       }

@@ -1,4 +1,4 @@
-import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType, ClefType } from '../../types/score';
+import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType, ClefType, AccidentalType } from '../../types/score';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
 import { parseChordToMidi } from '../../utils/chordUtils';
 import { playTone, stopAllGlissando } from './synth';
@@ -688,6 +688,9 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
       // Always restore the active key signature & clef entering this measure (fixes repeats across key/clef changes)
       currentKeyAccidentalsCount = measureInitialKey[measureIndex] ?? 0;
       currentClef = measureInitialClef[measureIndex] ?? staff.initialClef;
+      // Music theory: explicit accidentals (sharp, flat, natural) persist for the same pitch
+      // throughout the measure until overridden or reset by the next barline.
+      const measureAccidentals = new Map<number, AccidentalType>();
 
       let currentMeasureQuarterSec = sequenceStepInitialQuarterSec[seqIdx] ?? initialQuarterDurationSec;
       let measureBeatOffset = 0;
@@ -712,6 +715,7 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
           currentClef = element.clefType;
         } else if (element.type === 'key') {
           currentKeyAccidentalsCount = element.accidentalsCount;
+          measureAccidentals.clear();
         } else if (element.type === 'tempo') {
           currentMeasureQuarterSec = computeQuarterDurationSec(element);
         } else if (element.type === 'dynamic') {
@@ -781,14 +785,20 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
             activeOttavaTargetId = element.ottava.targetNoteId;
           }
 
-          const midiPitches = element.pitches.map((p) =>
-            diatonicOffsetToMidi(
-              p.diatonicOffset,
-              currentClef,
-              p.accidental,
-              currentKeyAccidentalsCount
-            ) + currentNoteOttavaShift
-          );
+          const midiPitches = element.pitches.map((p) => {
+            if (p.accidental !== undefined) {
+              measureAccidentals.set(p.diatonicOffset, p.accidental);
+            }
+            const effectiveAccidental = p.accidental ?? measureAccidentals.get(p.diatonicOffset);
+            return (
+              diatonicOffsetToMidi(
+                p.diatonicOffset,
+                currentClef,
+                effectiveAccidental,
+                currentKeyAccidentalsCount
+              ) + currentNoteOttavaShift
+            );
+          });
 
           if (activeOttavaTargetId && element.id === activeOttavaTargetId) {
             activeOttavaTargetId = null;

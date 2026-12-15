@@ -405,6 +405,28 @@ export function handleKeyDown(
     let nextCursor = e.key === 'ArrowRight' ? state.cursorIndex + 1 : state.cursorIndex - 1;
     nextCursor = Math.max(0, Math.min(maxIdx, nextCursor));
 
+    // When Shift+Arrow steps across a zero-width chord/text/tempo overlay sitting above a note,
+    // step past consecutive overlays so the note underneath is immediately included in the selection.
+    if (currentStaff) {
+      if (e.key === 'ArrowRight') {
+        while (
+          nextCursor < maxIdx &&
+          (currentStaff.elements[nextCursor - 1]?.type === 'text' ||
+            currentStaff.elements[nextCursor - 1]?.type === 'tempo')
+        ) {
+          nextCursor++;
+        }
+      } else {
+        while (
+          nextCursor > 0 &&
+          (currentStaff.elements[nextCursor]?.type === 'text' ||
+            currentStaff.elements[nextCursor]?.type === 'tempo')
+        ) {
+          nextCursor--;
+        }
+      }
+    }
+
     if (nextCursor === anchor) {
       dispatch({ type: 'CLEAR_SELECTION' });
       dispatch({ type: 'SET_CURSOR_INDEX', index: nextCursor });

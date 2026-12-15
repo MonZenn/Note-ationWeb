@@ -212,6 +212,32 @@ function pushHistory(state: ScoreState, newScore: Score): ScoreState {
   };
 }
 
+/**
+ * Resolves [start, end) for batch note/rest edits. If a user's selection covers only
+ * zero-width chord/text/tempo overlay element(s) sitting directly above a note or rest,
+ * automatically expands `end` to include that note/rest underneath.
+ */
+function resolveBatchRange(
+  elements: MusicElement[],
+  selectedRange: { startIndex: number; endIndex: number }
+): { start: number; end: number } {
+  const start = Math.min(selectedRange.startIndex, selectedRange.endIndex);
+  let end = Math.max(selectedRange.startIndex, selectedRange.endIndex);
+  if (start === end) return { start, end };
+  const slice = elements.slice(start, end);
+  const isOverlayOnly =
+    slice.length > 0 && slice.every((e) => e.type === 'text' || e.type === 'tempo');
+  if (isOverlayOnly) {
+    while (end < elements.length && (elements[end].type === 'text' || elements[end].type === 'tempo')) {
+      end++;
+    }
+    if (end < elements.length && (elements[end].type === 'note' || elements[end].type === 'rest')) {
+      end++;
+    }
+  }
+  return { start, end };
+}
+
 export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState {
   switch (action.type) {
     case 'INSERT_ELEMENT': {
@@ -1059,11 +1085,10 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
 
     case 'BATCH_SET_DURATION': {
       if (!state.selectedRange) return state;
-      const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      const end = Math.max(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      if (start === end) return state;
       const staff = state.present.staves[state.activeStaffIndex];
       if (!staff) return state;
+      const { start, end } = resolveBatchRange(staff.elements, state.selectedRange);
+      if (start === end) return state;
 
       const hasNoteOrRest = staff.elements
         .slice(start, end)
@@ -1086,11 +1111,10 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
 
     case 'BATCH_SET_ACCIDENTAL': {
       if (!state.selectedRange) return state;
-      const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      const end = Math.max(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      if (start === end) return state;
       const staff = state.present.staves[state.activeStaffIndex];
       if (!staff) return state;
+      const { start, end } = resolveBatchRange(staff.elements, state.selectedRange);
+      if (start === end) return state;
 
       const notesInRange = staff.elements
         .slice(start, end)
@@ -1127,11 +1151,10 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
 
     case 'BATCH_TOGGLE_DOT': {
       if (!state.selectedRange) return state;
-      const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      const end = Math.max(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      if (start === end) return state;
       const staff = state.present.staves[state.activeStaffIndex];
       if (!staff) return state;
+      const { start, end } = resolveBatchRange(staff.elements, state.selectedRange);
+      if (start === end) return state;
 
       const hasNoteOrRest = staff.elements
         .slice(start, end)
@@ -1222,11 +1245,10 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
 
     case 'BATCH_TRANSPOSE': {
       if (!state.selectedRange) return state;
-      const start = Math.min(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      const end = Math.max(state.selectedRange.startIndex, state.selectedRange.endIndex);
-      if (start === end) return state;
       const staff = state.present.staves[state.activeStaffIndex];
       if (!staff) return state;
+      const { start, end } = resolveBatchRange(staff.elements, state.selectedRange);
+      if (start === end) return state;
 
       const hasNotes = staff.elements
         .slice(start, end)

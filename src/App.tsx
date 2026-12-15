@@ -945,7 +945,11 @@ export default function App() {
           onStaffClick={(elemIdx, pOffset) => {
             const staff = state.present.staves[state.activeStaffIndex];
             const clickedElement = staff?.elements[elemIdx];
-            if (clickedElement && clickedElement.type === 'text') {
+            const nextElement = staff?.elements[elemIdx + 1];
+            const isOverlayBeforeNote =
+              (clickedElement?.type === 'text' || clickedElement?.type === 'tempo') &&
+              (nextElement?.type === 'note' || nextElement?.type === 'rest');
+            if (clickedElement && clickedElement.type === 'text' && !isOverlayBeforeNote) {
               setTextModalState({
                 isOpen: true,
                 initialCategory: clickedElement.category,
@@ -953,7 +957,7 @@ export default function App() {
               });
               return;
             }
-            if (clickedElement && clickedElement.type === 'tempo') {
+            if (clickedElement && clickedElement.type === 'tempo' && !isOverlayBeforeNote) {
               setTempoModalState({
                 isOpen: true,
                 editElement: clickedElement,
