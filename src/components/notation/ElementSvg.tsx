@@ -992,11 +992,12 @@ export const ElementSvg: React.FC<Props> = ({
             const offset = offsetList[idx % offsetList.length];
             const pitchY = calculatePitchY(centerY, offset, scale);
             const yPos = smuflFamily ? pitchY : pitchY + (isFlat ? 4 * scale : 5 * scale);
-            const startX = 2 * scale + (effectiveCancelCount * 9 * scale);
+            const stepX = smuflFamily ? 8 * scale : 9 * scale;
+            const startX = 2 * scale + (effectiveCancelCount * stepX);
             return (
               <text
                 key={idx}
-                x={startX + idx * 9 * scale}
+                x={startX + idx * stepX}
                 y={yPos}
                 fontFamily={smuflFamily || undefined}
                 fontSize={`${Math.round((smuflFamily ? 40 : 14) * scale)}px`}
@@ -1207,7 +1208,7 @@ export const ElementSvg: React.FC<Props> = ({
         >
           <text
             x={4}
-            y={centerY - 28 * scale + textYOffset}
+            y={centerY - Math.max(28 * scale, 22) + textYOffset}
             fill={isSelected ? '#2563eb' : '#0f172a'}
             fontSize={fontSize}
             fontWeight={fontWeight}

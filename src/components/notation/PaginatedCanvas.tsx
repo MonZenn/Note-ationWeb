@@ -259,6 +259,30 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
               </button>
             </div>
 
+            {/* Margins quick toggle (reclaims page space immediately) */}
+            <button
+              type="button"
+              data-testid="quick-margins-toggle"
+              onClick={() => {
+                const isNarrow = pageSetup.margins.leftMm <= 6;
+                const nextMm = isNarrow ? 12 : 5;
+                onUpdateScoreInfo({
+                  pageSetup: {
+                    ...pageSetup,
+                    margins: { topMm: nextMm, bottomMm: nextMm, leftMm: nextMm, rightMm: nextMm },
+                  },
+                });
+              }}
+              className={`px-2 py-1 rounded border font-semibold cursor-pointer ${
+                pageSetup.margins.leftMm <= 6
+                  ? 'border-blue-400 bg-blue-50 text-blue-700'
+                  : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-200'
+              }`}
+              title="Toggle Narrow (5mm) vs Standard (12mm) page margins"
+            >
+              Margins: {pageSetup.margins.leftMm}mm
+            </button>
+
             {/* Compact Fit Preset */}
             <button
               type="button"
@@ -267,16 +291,16 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                 onUpdateScoreInfo({
                   pageSetup: {
                     ...pageSetup,
-                    staffScale: 0.9,
-                    systemSpacing: 22,
-                    staffSpacing: 16,
+                    staffScale: 0.85,
+                    systemSpacing: 18,
+                    staffSpacing: 12,
                     headerCompactness: 'compact',
                     headerSpacing: 6,
-                    margins: { topMm: 7, bottomMm: 7, leftMm: 7, rightMm: 7 },
+                    margins: { topMm: 5, bottomMm: 5, leftMm: 5, rightMm: 5 },
                   },
                   fonts: {
                     ...fonts,
-                    title: { ...fonts.title, sizePt: 15 },
+                    title: { ...fonts.title, sizePt: 14 },
                     subtitle: { ...fonts.subtitle, sizePt: 10 },
                     composer: { ...fonts.composer, sizePt: 9 },
                     lyricist: { ...fonts.lyricist, sizePt: 9 },
@@ -359,7 +383,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
       {pages.map((page, pageIdx) => (
         <div
           key={pageIdx}
-          className="sheet-page bg-white shadow-xl flex flex-col justify-between border border-slate-300 page-break relative"
+          className="sheet-page bg-white shadow-xl flex flex-col justify-between border border-slate-300 page-break relative box-border"
           style={{
             width: `${pageDims.widthPx}px`,
             minHeight: `${pageDims.heightPx}px`,
@@ -369,26 +393,27 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
             paddingRight: `${pageSetup.margins.rightMm}mm`,
           }}
         >
-          <div className="flex-1 flex flex-col">
+          <div className="flex-1 flex flex-col min-h-0">
             {/* Page 1 Score Header */}
             {pageIdx === 0 && (() => {
               const compactness = pageSetup.headerCompactness || 'standard';
               const customSpacing = pageSetup.headerSpacing;
               const containerClass =
                 compactness === 'compact'
-                  ? 'border-b pb-2'
+                  ? 'border-b border-slate-300 pb-2'
                   : compactness === 'spacious'
-                  ? 'border-b pb-4'
-                  : 'border-b pb-3';
+                  ? 'border-b border-slate-300 pb-4'
+                  : 'border-b border-slate-300 pb-3';
 
-              const defaultMb = compactness === 'compact' ? 16 : compactness === 'spacious' ? 32 : 24;
-              const marginBottomPx = customSpacing !== undefined ? customSpacing : defaultMb;
+              const defaultMb = compactness === 'compact' ? 12 : compactness === 'spacious' ? 24 : 16;
+              // Always keep at least 14px clearance below the header rule so System 1's staff label and tempo never collide with it
+              const marginBottomPx = Math.max(14, customSpacing !== undefined ? customSpacing : defaultMb);
 
               const subtitleMarginClass =
-                compactness === 'compact' ? 'mt-0.5' : compactness === 'spacious' ? 'mt-2' : 'mt-1';
+                compactness === 'compact' ? 'mt-0' : compactness === 'spacious' ? 'mt-1.5' : 'mt-0.5';
 
               const metaMarginClass =
-                compactness === 'compact' ? 'mt-2' : compactness === 'spacious' ? 'mt-6' : 'mt-4';
+                compactness === 'compact' ? 'mt-1' : compactness === 'spacious' ? 'mt-4' : 'mt-2';
 
               const headerTextScale =
                 pageSetup.staffScale < 0.85
@@ -730,11 +755,13 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
             </div>
           </div>
 
-          {/* Footer */}
-          <div className="page-footer shrink-0 text-center text-slate-500 pt-2 border-t mt-2 flex flex-col items-center gap-1">
-            <div style={getFontStyle(fonts.pageNumbers)}>— {pageIdx + 1} —</div>
-            <div className="text-xs font-serif">
+          {/* Footer — compact & always anchored cleanly inside bottom margin */}
+          <div className="page-footer shrink-0 text-center text-slate-500 pt-1.5 border-t border-slate-200 mt-1 flex items-center justify-between gap-2 text-[10px]">
+            <div className="font-serif truncate">
               {score.info.copyright || `© ${new Date().getFullYear()} Note-ation`}
+            </div>
+            <div style={getFontStyle(fonts.pageNumbers)} className="shrink-0">
+              — {pageIdx + 1} —
             </div>
           </div>
         </div>

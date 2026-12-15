@@ -861,20 +861,33 @@ export function wrapScoreIntoPages(
     };
   });
 
-  // Determine system capacity per page dynamically with strict footer clearance
+  // Determine system capacity per page dynamically with strict header & footer containment
   const staffSvgHeight = STAFF_HEIGHT * 2 * scale;
 
   const pageHeight = pageDims.heightPx;
   const marginVerticalPx = (pageSetup.margins.topMm + pageSetup.margins.bottomMm) * MM_TO_PX;
   const headerHeight = computeScoreHeaderHeight(score.info, pageSetup, score.info?.fonts);
-  const footerHeight = 85;
-  const safetyBuffer = 10;
-  const page1AvailHeight = pageHeight - marginVerticalPx - headerHeight - footerHeight - safetyBuffer;
-  const otherPageAvailHeight = pageHeight - marginVerticalPx - footerHeight - safetyBuffer;
+  const footerHeight = 48;
+  const safetyBuffer = 16;
+  const page1AvailHeight = Math.max(120, pageHeight - marginVerticalPx - headerHeight - footerHeight - safetyBuffer);
+  const otherPageAvailHeight = Math.max(120, pageHeight - marginVerticalPx - footerHeight - safetyBuffer);
 
-  const getSystemHeight = (sys: (typeof allSystems)[0]) => {
+  const getSystemHeight = (sys: (typeof allSystems)[0], isFirstOnPage: boolean) => {
     const count = Math.max(1, sys.staves.length);
-    return count * staffSvgHeight + (count - 1) * staffSpacing;
+    let totalH = 0;
+    for (const sObj of sys.staves) {
+      const fullStaff = score.staves.find((st) => st.id === sObj.staffId);
+      const activeVerses = fullStaff?.verses
+        ? fullStaff.verses.filter((v) => v.some((l) => l.trim().length > 0)).length
+        : 0;
+      const hasLegacyLyrics = Boolean(fullStaff?.lyrics && fullStaff.lyrics.some((l) => l.trim().length > 0));
+      const verseCount = activeVerses > 0 ? activeVerses : hasLegacyLyrics ? 1 : 0;
+      const lyricExtra = verseCount > 0 ? (24 + (verseCount - 1) * 16) * scale + 8 * scale : 0;
+      totalH += staffSvgHeight + lyricExtra;
+    }
+    // Account for top clearance above System 1 (staff label / tempo mark)
+    const firstSysPad = isFirstOnPage ? 16 : 0;
+    return totalH + (count - 1) * staffSpacing + firstSysPad;
   };
 
   const pages: PageSystem[] = [];
@@ -884,17 +897,18 @@ export function wrapScoreIntoPages(
 
   for (let i = 0; i < allSystems.length; i++) {
     const sys = allSystems[i];
-    const sysHeight = getSystemHeight(sys);
+    const isFirstOnPage = currentPageSystems.length === 0;
+    const sysHeight = getSystemHeight(sys, isFirstOnPage);
     const maxPageHeight = isFirstPage ? page1AvailHeight : otherPageAvailHeight;
 
-    const addedHeight = currentPageSystems.length === 0 ? sysHeight : (systemSpacing + sysHeight);
+    const addedHeight = isFirstOnPage ? sysHeight : (systemSpacing + sysHeight);
     const wouldExceed = currentAccumulatedHeight + addedHeight > maxPageHeight;
     const hitExplicitCap = maxSystemsPerPage !== undefined && currentPageSystems.length >= maxSystemsPerPage;
 
     if (currentPageSystems.length > 0 && (wouldExceed || hitExplicitCap)) {
       pages.push({ systems: currentPageSystems });
       currentPageSystems = [sys];
-      currentAccumulatedHeight = sysHeight;
+      currentAccumulatedHeight = getSystemHeight(sys, true);
       isFirstPage = false;
     } else {
       currentPageSystems.push(sys);
