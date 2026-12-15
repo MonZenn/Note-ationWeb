@@ -85,6 +85,132 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
   }, [playbackCursor, pages, score.staves]);
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [showDragGuides, setShowDragGuides] = useState(true);
+  const [dragHudLabel, setDragHudLabel] = useState<string | null>(null);
+
+  type DragKind =
+    | 'margin-top'
+    | 'margin-bottom'
+    | 'margin-left'
+    | 'margin-right'
+    | 'header-gap'
+    | 'header-size'
+    | 'system-gap'
+    | 'staff-gap'
+    | 'note-scale';
+
+  const startLayoutDrag = (kind: DragKind) => (e: React.PointerEvent) => {
+    if (!onUpdateScoreInfo) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialSetup = {
+      ...pageSetup,
+      margins: { ...pageSetup.margins },
+    };
+    const initialFonts = {
+      ...fonts,
+      title: { ...fonts.title },
+      subtitle: { ...fonts.subtitle },
+      composer: { ...fonts.composer },
+      lyricist: { ...fonts.lyricist },
+    };
+    const MM_PX = 96 / 25.4;
+
+    const handleMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+
+      if (kind === 'margin-top') {
+        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.topMm + dy / MM_PX)));
+        setDragHudLabel(`Top Margin: ${nextMm} mm`);
+        onUpdateScoreInfo({
+          pageSetup: { ...initialSetup, margins: { ...initialSetup.margins, topMm: nextMm } },
+        });
+      } else if (kind === 'margin-bottom') {
+        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.bottomMm - dy / MM_PX)));
+        setDragHudLabel(`Bottom Margin: ${nextMm} mm`);
+        onUpdateScoreInfo({
+          pageSetup: { ...initialSetup, margins: { ...initialSetup.margins, bottomMm: nextMm } },
+        });
+      } else if (kind === 'margin-left') {
+        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.leftMm + dx / MM_PX)));
+        setDragHudLabel(`Left/Right Margins: ${nextMm} mm`);
+        onUpdateScoreInfo({
+          pageSetup: {
+            ...initialSetup,
+            margins: { ...initialSetup.margins, leftMm: nextMm, rightMm: nextMm },
+          },
+        });
+      } else if (kind === 'margin-right') {
+        const nextMm = Math.max(3, Math.min(40, Math.round(initialSetup.margins.rightMm - dx / MM_PX)));
+        setDragHudLabel(`Left/Right Margins: ${nextMm} mm`);
+        onUpdateScoreInfo({
+          pageSetup: {
+            ...initialSetup,
+            margins: { ...initialSetup.margins, leftMm: nextMm, rightMm: nextMm },
+          },
+        });
+      } else if (kind === 'header-gap') {
+        const nextGap = Math.max(0, Math.min(80, Math.round((initialSetup.headerSpacing ?? 24) + dy)));
+        setDragHudLabel(`Header Gap: ${nextGap} px`);
+        onUpdateScoreInfo({
+          pageSetup: { ...initialSetup, headerCompactness: 'compact', headerSpacing: nextGap },
+        });
+      } else if (kind === 'header-size') {
+        const deltaPt = Math.round((dx + dy) / 14);
+        const nextTitle = Math.max(10, Math.min(36, initialFonts.title.sizePt + deltaPt));
+        const ratio = nextTitle / Math.max(1, initialFonts.title.sizePt);
+        const nextSub = Math.max(8, Math.min(24, Math.round(initialFonts.subtitle.sizePt * ratio)));
+        const nextComp = Math.max(8, Math.min(18, Math.round(initialFonts.composer.sizePt * ratio)));
+        const nextLyr = Math.max(8, Math.min(18, Math.round(initialFonts.lyricist.sizePt * ratio)));
+        setDragHudLabel(`Title Size: ${nextTitle} pt`);
+        onUpdateScoreInfo({
+          fonts: {
+            ...initialFonts,
+            title: { ...initialFonts.title, sizePt: nextTitle },
+            subtitle: { ...initialFonts.subtitle, sizePt: nextSub },
+            composer: { ...initialFonts.composer, sizePt: nextComp },
+            lyricist: { ...initialFonts.lyricist, sizePt: nextLyr },
+          },
+        });
+      } else if (kind === 'system-gap') {
+        const nextSysGap = Math.max(4, Math.min(140, Math.round(initialSetup.systemSpacing + dy)));
+        setDragHudLabel(`System Gap: ${nextSysGap} px`);
+        onUpdateScoreInfo({
+          pageSetup: { ...initialSetup, systemSpacing: nextSysGap },
+        });
+      } else if (kind === 'staff-gap') {
+        const nextStaffGap = Math.max(0, Math.min(120, Math.round(initialSetup.staffSpacing + dy)));
+        setDragHudLabel(`Staff Gap: ${nextStaffGap} px`);
+        onUpdateScoreInfo({
+          pageSetup: { ...initialSetup, staffSpacing: nextStaffGap },
+        });
+      } else if (kind === 'note-scale') {
+        const nextScale = Math.max(
+          0.4,
+          Math.min(1.5, Math.round((initialSetup.staffScale + dx / 220) * 20) / 20)
+        );
+        setDragHudLabel(`Note Scale: ${Math.round(nextScale * 100)}%`);
+        onUpdateScoreInfo({
+          pageSetup: { ...initialSetup, staffScale: nextScale },
+        });
+      }
+    };
+
+    const handleUp = () => {
+      setDragHudLabel(null);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+  };
 
   const isStandalonePwa =
     typeof window !== 'undefined' &&
@@ -313,6 +439,21 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
               Compact Fit
             </button>
 
+            {/* Drag Guides Toggle */}
+            <button
+              type="button"
+              data-testid="toggle-drag-guides"
+              onClick={() => setShowDragGuides((prev) => !prev)}
+              className={`px-2 py-1 rounded border font-semibold cursor-pointer ${
+                showDragGuides
+                  ? 'border-indigo-400 bg-indigo-50 text-indigo-700'
+                  : 'border-slate-300 bg-slate-50 text-slate-600 hover:bg-slate-200'
+              }`}
+              title="Show/hide draggable handles on the page for margins, header, gaps, and note size"
+            >
+              Drag Guides: {showDragGuides ? 'ON' : 'OFF'}
+            </button>
+
             {/* Orientation toggle */}
             <button
               type="button"
@@ -379,6 +520,16 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
         </div>
       </div>
 
+      {/* Live Drag HUD Tooltip */}
+      {dragHudLabel && (
+        <div
+          data-testid="layout-drag-hud"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-slate-900 text-white text-xs font-mono font-bold shadow-lg pointer-events-none no-print print:hidden"
+        >
+          {dragHudLabel}
+        </div>
+      )}
+
       {/* Printable Sheet Pages */}
       {pages.map((page, pageIdx) => (
         <div
@@ -393,7 +544,62 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
             paddingRight: `${pageSetup.margins.rightMm}mm`,
           }}
         >
-          <div className="flex-1 flex flex-col min-h-0">
+          {/* Interactive Draggable Margin Guides (never printed/exported) */}
+          {onUpdateScoreInfo && showDragGuides && (
+            <div className="no-print print:hidden pointer-events-none absolute inset-0 z-20">
+              {/* Top Margin Drag Line */}
+              <div
+                data-testid="drag-handle-margin-top"
+                onPointerDown={startLayoutDrag('margin-top')}
+                style={{ top: `${pageSetup.margins.topMm}mm` }}
+                className="pointer-events-auto touch-none absolute left-0 right-0 -translate-y-1/2 h-3 cursor-ns-resize group flex items-center justify-center"
+                title="Drag to adjust Top Margin"
+              >
+                <div className="w-full border-t border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
+                <span className="absolute right-2 -top-2.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 opacity-75 group-hover:opacity-100 select-none">
+                  ↕ Top {pageSetup.margins.topMm}mm
+                </span>
+              </div>
+
+              {/* Bottom Margin Drag Line */}
+              <div
+                data-testid="drag-handle-margin-bottom"
+                onPointerDown={startLayoutDrag('margin-bottom')}
+                style={{ bottom: `${pageSetup.margins.bottomMm}mm` }}
+                className="pointer-events-auto touch-none absolute left-0 right-0 translate-y-1/2 h-3 cursor-ns-resize group flex items-center justify-center"
+                title="Drag to adjust Bottom Margin"
+              >
+                <div className="w-full border-t border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
+                <span className="absolute right-2 top-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 opacity-75 group-hover:opacity-100 select-none">
+                  ↕ Bottom {pageSetup.margins.bottomMm}mm
+                </span>
+              </div>
+
+              {/* Left Margin Drag Line */}
+              <div
+                data-testid="drag-handle-margin-left"
+                onPointerDown={startLayoutDrag('margin-left')}
+                style={{ left: `${pageSetup.margins.leftMm}mm` }}
+                className="pointer-events-auto touch-none absolute top-0 bottom-0 -translate-x-1/2 w-3 cursor-ew-resize group flex items-center justify-center"
+                title="Drag to adjust Left & Right Margins"
+              >
+                <div className="h-full border-l border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
+              </div>
+
+              {/* Right Margin Drag Line */}
+              <div
+                data-testid="drag-handle-margin-right"
+                onPointerDown={startLayoutDrag('margin-right')}
+                style={{ right: `${pageSetup.margins.rightMm}mm` }}
+                className="pointer-events-auto touch-none absolute top-0 bottom-0 translate-x-1/2 w-3 cursor-ew-resize group flex items-center justify-center"
+                title="Drag to adjust Left & Right Margins"
+              >
+                <div className="h-full border-l border-dashed border-indigo-400/50 group-hover:border-indigo-600 transition-colors" />
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 flex flex-col">
             {/* Page 1 Score Header */}
             {pageIdx === 0 && (() => {
               const compactness = pageSetup.headerCompactness || 'standard';
@@ -423,9 +629,31 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
               return (
                 <div
                   data-testid="paginated-score-header"
-                  className={containerClass}
+                  className={`${containerClass} relative`}
                   style={{ marginBottom: `${marginBottomPx}px` }}
                 >
+                  {/* Draggable Header Size & Header Gap Handles */}
+                  {onUpdateScoreInfo && showDragGuides && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="drag-handle-header-size"
+                        onPointerDown={startLayoutDrag('header-size')}
+                        className="no-print print:hidden touch-none absolute -top-1 right-0 z-30 px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[9px] font-bold cursor-nwse-resize select-none"
+                        title="Drag to resize Title & Header text"
+                      >
+                        ⤢ Title {fonts.title.sizePt}pt
+                      </button>
+                      <div
+                        data-testid="drag-handle-header-gap"
+                        onPointerDown={startLayoutDrag('header-gap')}
+                        className="no-print print:hidden touch-none absolute left-1/2 -translate-x-1/2 -bottom-2.5 z-30 px-2 py-0.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-700 text-[9px] font-bold cursor-ns-resize select-none"
+                        title="Drag up/down to adjust Header Gap"
+                      >
+                        ↕ Header Gap
+                      </div>
+                    </>
+                  )}
                   <div className="text-center">
                     <h1 className="text-slate-900" style={getFontStyle(fonts.title, headerTextScale)}>
                       {score.info.title || 'Untitled Score'}
@@ -598,6 +826,46 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
                   data-testid="paginated-system"
                   className="relative flex items-stretch"
                 >
+                  {/* Draggable Note Scale Handle on System 1 */}
+                  {onUpdateScoreInfo && showDragGuides && pageIdx === 0 && sysIdx === 0 && (
+                    <button
+                      type="button"
+                      data-testid="drag-handle-note-scale"
+                      onPointerDown={startLayoutDrag('note-scale')}
+                      className="no-print print:hidden touch-none absolute -right-2 top-1/2 -translate-y-1/2 z-30 px-1.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[9px] font-bold cursor-ew-resize select-none shadow-xs"
+                      title="Drag left/right to resize Notes"
+                    >
+                      ↔ {Math.round(pageSetup.staffScale * 100)}%
+                    </button>
+                  )}
+
+                  {/* Draggable System Gap Handle between System 1 and System 2 */}
+                  {onUpdateScoreInfo && showDragGuides && sysIdx === 0 && page.systems.length > 1 && (
+                    <div
+                      data-testid="drag-handle-system-gap"
+                      onPointerDown={startLayoutDrag('system-gap')}
+                      style={{ bottom: `-${Math.max(8, Math.round(pageSetup.systemSpacing / 2) + 6)}px` }}
+                      className="no-print print:hidden touch-none absolute left-1/2 -translate-x-1/2 z-30 px-2 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-700 text-[9px] font-bold cursor-ns-resize select-none"
+                      title="Drag up/down to close or open System Gap"
+                    >
+                      ↕ System Gap ({pageSetup.systemSpacing}px)
+                    </div>
+                  )}
+
+                  {/* Draggable Staff Gap Handle between Staff 1 and Staff 2 in Multi-Staff Systems */}
+                  {onUpdateScoreInfo && showDragGuides && sysIdx === 0 && preparedStaves.length > 1 && (
+                    <div
+                      data-testid="drag-handle-staff-gap"
+                      onPointerDown={startLayoutDrag('staff-gap')}
+                      style={{
+                        top: `${Math.round(preparedStaves[0].renderedHeight + staffSpacing / 2 - 8)}px`,
+                      }}
+                      className="no-print print:hidden touch-none absolute right-6 z-30 px-2 py-0.5 rounded-full bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-700 text-[9px] font-bold cursor-ns-resize select-none"
+                      title="Drag up/down to close or open Staff Gap"
+                    >
+                      ↕ Staff Gap ({pageSetup.staffSpacing}px)
+                    </div>
+                  )}
                   {/* System staves */}
                   <div
                     data-testid="multi-staff-container"

@@ -862,13 +862,13 @@ export function wrapScoreIntoPages(
   });
 
   // Determine system capacity per page dynamically with strict header & footer containment
-  const staffSvgHeight = STAFF_HEIGHT * 2 * scale;
+  const staffSvgHeight = Math.round(STAFF_HEIGHT * scale) * 2;
 
   const pageHeight = pageDims.heightPx;
   const marginVerticalPx = (pageSetup.margins.topMm + pageSetup.margins.bottomMm) * MM_TO_PX;
   const headerHeight = computeScoreHeaderHeight(score.info, pageSetup, score.info?.fonts);
-  const footerHeight = 48;
-  const safetyBuffer = 16;
+  const footerHeight = 56;
+  const safetyBuffer = 24;
   const page1AvailHeight = Math.max(120, pageHeight - marginVerticalPx - headerHeight - footerHeight - safetyBuffer);
   const otherPageAvailHeight = Math.max(120, pageHeight - marginVerticalPx - footerHeight - safetyBuffer);
 
@@ -882,12 +882,13 @@ export function wrapScoreIntoPages(
         : 0;
       const hasLegacyLyrics = Boolean(fullStaff?.lyrics && fullStaff.lyrics.some((l) => l.trim().length > 0));
       const verseCount = activeVerses > 0 ? activeVerses : hasLegacyLyrics ? 1 : 0;
-      const lyricExtra = verseCount > 0 ? (24 + (verseCount - 1) * 16) * scale + 8 * scale : 0;
+      // Match PaginatedCanvas renderedHeight including downward stem clearance + lyric baseline + bottom padding
+      const lyricExtra = verseCount > 0 ? Math.max(34, (34 + (verseCount - 1) * 18) * scale) : 0;
       totalH += staffSvgHeight + lyricExtra;
     }
-    // Account for top clearance above System 1 (staff label / tempo mark)
-    const firstSysPad = isFirstOnPage ? 16 : 0;
-    return totalH + (count - 1) * staffSpacing + firstSysPad;
+    // Account for top clearance (measure number badge / chord / staff label / tempo)
+    const systemTopOverhead = isFirstOnPage ? 20 : 18;
+    return totalH + (count - 1) * staffSpacing + systemTopOverhead;
   };
 
   const pages: PageSystem[] = [];

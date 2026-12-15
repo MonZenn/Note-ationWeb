@@ -150,9 +150,10 @@ async function renderSheetPageToJpeg(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, w, h);
 
-  // 1. Draw border lines of header / footer containers
+  // 1. Draw border lines of header / footer containers (excluding .no-print drag guides)
   const borderedEls = pageEl.querySelectorAll('div');
   borderedEls.forEach((el) => {
+    if (el.closest('.no-print')) return;
     const cs = window.getComputedStyle(el);
     const r = el.getBoundingClientRect();
     const x = r.left - pageRect.left;
@@ -178,6 +179,7 @@ async function renderSheetPageToJpeg(
   // 2. Draw all SVG notation layers at their exact bounding boxes
   const svgs = Array.from(pageEl.querySelectorAll('svg'));
   for (const svg of svgs) {
+    if (svg.closest('.no-print')) continue;
     const r = svg.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) continue;
     try {
@@ -194,7 +196,7 @@ async function renderSheetPageToJpeg(
   while (node) {
     const text = node.textContent?.trim();
     const parent = node.parentElement;
-    if (text && parent && !parent.closest('svg')) {
+    if (text && parent && !parent.closest('svg') && !parent.closest('.no-print')) {
       const range = document.createRange();
       range.selectNodeContents(node);
       const r = range.getBoundingClientRect();
