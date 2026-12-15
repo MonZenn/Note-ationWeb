@@ -155,7 +155,7 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
     <div
       ref={scrollContainerRef}
       data-testid="paginated-scroll-container"
-      className="flex-1 overflow-y-auto bg-slate-200 p-8 flex flex-col items-center gap-6 print:bg-white print:p-0 print:overflow-visible"
+      className="flex-1 overflow-y-auto bg-slate-200 p-8 flex flex-col items-center gap-6 print:block print:bg-white print:p-0 print:gap-0 print:overflow-visible"
     >
       {/* Live Page Layout Sliders Bar + Print & PDF Export Buttons */}
       <div
@@ -444,7 +444,9 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor, onUpda
       {pages.map((page, pageIdx) => (
         <div
           key={pageIdx}
-          className="sheet-page bg-white shadow-xl flex flex-col justify-between border border-slate-300 page-break relative box-border"
+          className={`sheet-page bg-white shadow-xl flex flex-col justify-between border border-slate-300 relative box-border ${
+            pageIdx < pages.length - 1 ? 'page-break' : ''
+          }`}
           style={{
             width: `${pageDims.widthPx}px`,
             minHeight: `${pageDims.heightPx}px`,

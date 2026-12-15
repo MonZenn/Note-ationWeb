@@ -48,8 +48,10 @@
 @media print {
   html, body, #root {
     height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
     background: white !important;
+    display: block !important;
   }
   .no-print {
     display: none !important;
@@ -62,17 +64,20 @@
     break-inside: avoid !important;
     page-break-inside: avoid !important;
     width: 100% !important;
-    min-height: 100vh !important;
+    min-height: 98vh !important;
+    max-height: 99.5vh !important;
+    box-sizing: border-box !important;
     box-shadow: none !important;
     border: none !important;
     margin: 0 !important;
-    overflow: visible !important;
+    overflow: hidden !important;
   }
   .page-footer {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
-  .sheet-page:last-child {
+  .sheet-page:last-child,
+  .sheet-page:last-of-type {
     break-after: auto !important;
     page-break-after: auto !important;
   }
