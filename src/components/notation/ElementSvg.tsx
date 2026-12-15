@@ -8,7 +8,7 @@ import {
   getEffectiveStemDirection,
   getNoteStemLength,
   KEY_SIGNATURE_OFFSETS,
-  getFinalBarlineLayout,
+  getBarlineLayout,
 } from '../../engine/layout/geometry';
 import { REST_GLYPHS, MUSIC_GLYPHS } from '../../utils/musicGlyphs';
 
@@ -32,6 +32,7 @@ interface Props {
   noteheadShift?: number;
   hasResolvedTie?: boolean;
   isPageView?: boolean;
+  isFlushRightBar?: boolean;
   textYOffset?: number;
 }
 
@@ -49,6 +50,7 @@ export const ElementSvg: React.FC<Props> = ({
   noteheadShift = 0,
   hasResolvedTie = false,
   isPageView = false,
+  isFlushRightBar = false,
   textYOffset = 0,
 }) => {
 
@@ -552,94 +554,50 @@ export const ElementSvg: React.FC<Props> = ({
   if (element.type === 'bar') {
     const topY = centerY - (STAFF_HEIGHT * scale) / 2;
     const bottomY = centerY + (STAFF_HEIGHT * scale) / 2;
-    const dotRadius = 2 * scale;
     const dotTopY = centerY - 5 * scale;
     const dotBottomY = centerY + 5 * scale;
-    const heavyStroke = 3.5 * scale;
-    const lightStroke = 1.5 * scale;
+    const barType = element.barType || 'single';
+    const flushRight = barType === 'final' ? isPageView : isFlushRightBar;
+    const layout = getBarlineLayout(barType, 0, width, scale, flushRight);
 
-    if (element.barType === 'repeat-start') {
-      return (
-        <g transform={`translate(${x}, 0)`} data-testid="bar-element">
-          <g data-testid="bar-repeat-start">
-            <line x1={5 * scale} y1={topY} x2={5 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={heavyStroke} />
-            <line x1={10 * scale} y1={topY} x2={10 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
-            <circle cx={15 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={15 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-          </g>
-        </g>
-      );
-    }
+    const testId =
+      barType === 'repeat-start'
+        ? 'bar-repeat-start'
+        : barType === 'repeat-end'
+        ? 'bar-repeat-end'
+        : barType === 'repeat-both'
+        ? 'bar-repeat-both'
+        : barType === 'final'
+        ? 'bar-final'
+        : barType === 'double'
+        ? 'bar-double'
+        : undefined;
 
-    if (element.barType === 'repeat-end') {
-      return (
-        <g transform={`translate(${x}, 0)`} data-testid="bar-element">
-          <g data-testid="bar-repeat-end">
-            <circle cx={5 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={5 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <line x1={10 * scale} y1={topY} x2={10 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
-            <line x1={14 * scale} y1={topY} x2={14 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={heavyStroke} />
-          </g>
-        </g>
-      );
-    }
-
-    if (element.barType === 'repeat-both') {
-      return (
-        <g transform={`translate(${x}, 0)`} data-testid="bar-element">
-          <g data-testid="bar-repeat-both">
-            <circle cx={4 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={4 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <line x1={8 * scale} y1={topY} x2={8 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
-            <line x1={12 * scale} y1={topY} x2={12 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={heavyStroke} />
-            <line x1={16 * scale} y1={topY} x2={16 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
-            <circle cx={20 * scale} cy={dotTopY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-            <circle cx={20 * scale} cy={dotBottomY} r={dotRadius} fill="#0f172a" data-testid="repeat-dot" />
-          </g>
-        </g>
-      );
-    }
-
-    if (element.barType === 'final') {
-      const finalLayout = getFinalBarlineLayout(0, width, scale, isPageView);
-      return (
-        <g transform={`translate(${x}, 0)`} data-testid="bar-element">
-          <g data-testid="bar-final">
-            <line
-              x1={finalLayout.thinX}
-              y1={topY}
-              x2={finalLayout.thinX}
-              y2={bottomY}
-              stroke="#0f172a"
-              strokeWidth={finalLayout.thinStrokeWidth}
-            />
-            <line
-              x1={finalLayout.thickX}
-              y1={topY}
-              x2={finalLayout.thickX}
-              y2={bottomY}
-              stroke="#0f172a"
-              strokeWidth={finalLayout.thickStrokeWidth}
-            />
-          </g>
-        </g>
-      );
-    }
-
-    if (element.barType === 'double') {
-      return (
-        <g transform={`translate(${x}, 0)`} data-testid="bar-element">
-          <g data-testid="bar-double">
-            <line x1={8 * scale} y1={topY} x2={8 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
-            <line x1={13 * scale} y1={topY} x2={13 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
-          </g>
-        </g>
-      );
-    }
+    const content = (
+      <>
+        {layout.dots.map((dotX, dIdx) => (
+          <React.Fragment key={`dot-col-${dIdx}`}>
+            <circle cx={dotX} cy={dotTopY} r={layout.dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+            <circle cx={dotX} cy={dotBottomY} r={layout.dotRadius} fill="#0f172a" data-testid="repeat-dot" />
+          </React.Fragment>
+        ))}
+        {layout.lines.map((ln, lIdx) => (
+          <line
+            key={`bar-line-${lIdx}`}
+            x1={ln.x}
+            y1={topY}
+            x2={ln.x}
+            y2={bottomY}
+            stroke="#0f172a"
+            strokeWidth={ln.strokeWidth}
+          />
+        ))}
+      </>
+    );
 
     return (
       <g transform={`translate(${x}, 0)`} data-testid="bar-element">
-        <line x1={10 * scale} y1={topY} x2={10 * scale} y2={bottomY} stroke="#0f172a" strokeWidth={lightStroke} />
+        {testId ? <g data-testid={testId}>{content}</g> : content}
       </g>
     );
   }

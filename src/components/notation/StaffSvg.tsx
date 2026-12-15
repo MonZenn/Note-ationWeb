@@ -1311,6 +1311,12 @@ export const StaffSvg: React.FC<Props> = ({
               voice={hasSubstaff ? 'voice-1' : undefined}
               hasResolvedTie={resolvedTieNoteIds.has(element.id)}
               isPageView={isPageView}
+              isFlushRightBar={
+                isPageView &&
+                idx === positionedElements.length - 1 &&
+                element.type === 'bar' &&
+                Math.round(x + (elemWidth ?? 0)) >= Math.round(width) - 2
+              }
               textYOffset={smartTextYOffset}
             />
           </g>

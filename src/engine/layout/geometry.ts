@@ -346,6 +346,136 @@ export function getFinalBarlineLayout(
   };
 }
 
+export interface BarlineLayout {
+  lines: Array<{ x: number; strokeWidth: number }>;
+  dots: number[];
+  dotRadius: number;
+}
+
+/**
+ * Single source of truth for barline horizontal geometry across ElementSvg and PaginatedCanvas.
+ * When `isFlushRight` is true and `width` is provided (system-ending barlines in Page View),
+ * the outermost right edge of the barline aligns flush with `x + width` so staff lines never
+ * trail past the closing barline.
+ */
+export function getBarlineLayout(
+  barType: import('../../types/score').BarLineElement['barType'] = 'single',
+  x: number = 0,
+  width?: number,
+  scale: number = 1.0,
+  isFlushRight: boolean = false
+): BarlineLayout {
+  const heavyStroke = 3.5 * scale;
+  const lightStroke = 1.5 * scale;
+  const dotRadius = 2 * scale;
+
+  if (barType === 'final') {
+    const finalLayout = getFinalBarlineLayout(x, width, scale, isFlushRight);
+    return {
+      lines: [
+        { x: finalLayout.thinX, strokeWidth: finalLayout.thinStrokeWidth },
+        { x: finalLayout.thickX, strokeWidth: finalLayout.thickStrokeWidth },
+      ],
+      dots: [],
+      dotRadius,
+    };
+  }
+
+  if (barType === 'repeat-start') {
+    return {
+      lines: [
+        { x: x + 5 * scale, strokeWidth: heavyStroke },
+        { x: x + 10 * scale, strokeWidth: lightStroke },
+      ],
+      dots: [x + 15 * scale],
+      dotRadius,
+    };
+  }
+
+  if (barType === 'repeat-end') {
+    if (isFlushRight && width !== undefined) {
+      const thickX = x + width - heavyStroke / 2;
+      const thinX = thickX - 4 * scale;
+      const dotX = thinX - 5 * scale;
+      return {
+        lines: [
+          { x: thinX, strokeWidth: lightStroke },
+          { x: thickX, strokeWidth: heavyStroke },
+        ],
+        dots: [dotX],
+        dotRadius,
+      };
+    }
+    return {
+      lines: [
+        { x: x + 10 * scale, strokeWidth: lightStroke },
+        { x: x + 14 * scale, strokeWidth: heavyStroke },
+      ],
+      dots: [x + 5 * scale],
+      dotRadius,
+    };
+  }
+
+  if (barType === 'repeat-both') {
+    if (isFlushRight && width !== undefined) {
+      const rightDotX = x + width - dotRadius;
+      const rightThinX = rightDotX - 4 * scale;
+      const thickX = rightThinX - 4 * scale;
+      const leftThinX = thickX - 4 * scale;
+      const leftDotX = leftThinX - 4 * scale;
+      return {
+        lines: [
+          { x: leftThinX, strokeWidth: lightStroke },
+          { x: thickX, strokeWidth: heavyStroke },
+          { x: rightThinX, strokeWidth: lightStroke },
+        ],
+        dots: [leftDotX, rightDotX],
+        dotRadius,
+      };
+    }
+    return {
+      lines: [
+        { x: x + 8 * scale, strokeWidth: lightStroke },
+        { x: x + 12 * scale, strokeWidth: heavyStroke },
+        { x: x + 16 * scale, strokeWidth: lightStroke },
+      ],
+      dots: [x + 4 * scale, x + 20 * scale],
+      dotRadius,
+    };
+  }
+
+  if (barType === 'double') {
+    if (isFlushRight && width !== undefined) {
+      const rightX = x + width - lightStroke / 2;
+      const leftX = rightX - 5 * scale;
+      return {
+        lines: [
+          { x: leftX, strokeWidth: lightStroke },
+          { x: rightX, strokeWidth: lightStroke },
+        ],
+        dots: [],
+        dotRadius,
+      };
+    }
+    return {
+      lines: [
+        { x: x + 8 * scale, strokeWidth: lightStroke },
+        { x: x + 13 * scale, strokeWidth: lightStroke },
+      ],
+      dots: [],
+      dotRadius,
+    };
+  }
+
+  // 'single'
+  const lineX = isFlushRight && width !== undefined ? x + width - lightStroke / 2 : x + 10 * scale;
+  return {
+    lines: [{ x: lineX, strokeWidth: lightStroke }],
+    dots: [],
+    dotRadius,
+  };
+}
+
 export function calculatePitchY(centerLineY: number, diatonicOffset: number, scale: number = 1.0): number {
   return centerLineY - (diatonicOffset * (STAFF_HALF_SPACING * scale));
 }

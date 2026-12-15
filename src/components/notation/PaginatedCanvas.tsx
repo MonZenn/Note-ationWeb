@@ -11,7 +11,7 @@ import {
   resolveScoreFonts,
   getPageDimensions,
   STAFF_HEIGHT,
-  getFinalBarlineLayout,
+  getBarlineLayout,
   computeStaffBeams,
   computeStaffLyricsLayout,
   calculatePitchY,
@@ -472,79 +472,27 @@ export const PaginatedCanvas: React.FC<Props> = ({ score, playbackCursor }) => {
                               const y1 = Math.round(staffTopOffsets[gapIdx] + centerY + 20 * scale);
                               const y2 = Math.round(staffTopOffsets[gapIdx + 1] + centerY - 20 * scale);
 
-                              const heavyStroke = 3.5 * scale;
-                              const lightStroke = 1.5 * scale;
-
-                              if (barType === 'double') {
-                                return (
-                                  <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 8 * scale} y1={y1} x2={bp.x + 8 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 13 * scale} y1={y1} x2={bp.x + 13 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
-                                  </g>
-                                );
-                              }
-                              if (barType === 'final') {
-                                const finalLayout = getFinalBarlineLayout(bp.x, bp.width, scale, true);
-                                return (
-                                  <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line
-                                      x1={finalLayout.thinX}
-                                      y1={y1}
-                                      x2={finalLayout.thinX}
-                                      y2={y2}
-                                      stroke="#0f172a"
-                                      strokeWidth={finalLayout.thinStrokeWidth}
-                                      data-testid="system-barline-connector"
-                                    />
-                                    <line
-                                      x1={finalLayout.thickX}
-                                      y1={y1}
-                                      x2={finalLayout.thickX}
-                                      y2={y2}
-                                      stroke="#0f172a"
-                                      strokeWidth={finalLayout.thickStrokeWidth}
-                                      data-testid="system-barline-connector"
-                                    />
-                                  </g>
-                                );
-                              }
-                              if (barType === 'repeat-start') {
-                                return (
-                                  <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 5 * scale} y1={y1} x2={bp.x + 5 * scale} y2={y2} stroke="#0f172a" strokeWidth={heavyStroke} data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 10 * scale} y1={y1} x2={bp.x + 10 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
-                                  </g>
-                                );
-                              }
-                              if (barType === 'repeat-end') {
-                                return (
-                                  <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 10 * scale} y1={y1} x2={bp.x + 10 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 14 * scale} y1={y1} x2={bp.x + 14 * scale} y2={y2} stroke="#0f172a" strokeWidth={heavyStroke} data-testid="system-barline-connector" />
-                                  </g>
-                                );
-                              }
-                              if (barType === 'repeat-both') {
-                                return (
-                                  <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
-                                    <line x1={bp.x + 8 * scale} y1={y1} x2={bp.x + 8 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 12 * scale} y1={y1} x2={bp.x + 12 * scale} y2={y2} stroke="#0f172a" strokeWidth={heavyStroke} data-testid="system-barline-connector" />
-                                    <line x1={bp.x + 16 * scale} y1={y1} x2={bp.x + 16 * scale} y2={y2} stroke="#0f172a" strokeWidth={lightStroke} data-testid="system-barline-connector" />
-                                  </g>
-                                );
-                              }
+                              const isFlushRight =
+                                barType === 'final'
+                                  ? true
+                                  : Math.round(bp.x + bp.width) >= Math.round(systemWidth) - 2;
+                              const barLayout = getBarlineLayout(barType, bp.x, bp.width, scale, isFlushRight);
 
                               return (
-                                <line
-                                  key={`conn-${bp.element.id}-gap-${gapIdx}`}
-                                  x1={bp.x + 10 * scale}
-                                  y1={y1}
-                                  x2={bp.x + 10 * scale}
-                                  y2={y2}
-                                  stroke="#0f172a"
-                                  strokeWidth={lightStroke}
-                                  data-testid="system-barline-connector"
-                                />
+                                <g key={`conn-${bp.element.id}-gap-${gapIdx}`}>
+                                  {barLayout.lines.map((ln, lIdx) => (
+                                    <line
+                                      key={`conn-line-${lIdx}`}
+                                      x1={ln.x}
+                                      y1={y1}
+                                      x2={ln.x}
+                                      y2={y2}
+                                      stroke="#0f172a"
+                                      strokeWidth={ln.strokeWidth}
+                                      data-testid="system-barline-connector"
+                                    />
+                                  ))}
+                                </g>
                               );
                             });
                           })}

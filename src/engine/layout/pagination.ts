@@ -598,19 +598,21 @@ export function wrapScoreIntoPages(
     const startMusicX = isFirstSystem ? effectiveStaffStartX + maxHeaderWidth : effectiveStaffStartX + maxSysInheritedKeyWidth;
 
     const naturalMusicWidth = rawSys.units.reduce((sum, u) => sum + u.naturalWidth, 0);
-    const totalNaturalWidth = startMusicX + naturalMusicWidth;
-
     const lastUnit = rawSys.units[rawSys.units.length - 1];
-    const hasEndingFinalBar =
-      isLastSystem &&
-      lastUnit?.staves.some(
-        (s) => s.barElement && (s.barElement as import('../../types/score').BarLineElement).barType === 'final'
-      );
+    const lastUnitBarWidth = lastUnit ? lastUnit.barWidth : 0;
 
-    const isUnderfilled = isLastSystem && !hasEndingFinalBar && totalNaturalWidth < systemWidth * 0.7;
-    const shouldJustify = (!isUnderfilled || Boolean(hasEndingFinalBar)) && naturalMusicWidth > 0 && systemWidth > startMusicX;
+    // In Page View, justify every system (including the final system) across the full system width
+    // so the final measure reaches the right margin cleanly without trailing blank staff space.
+    const shouldJustify = naturalMusicWidth > 0 && systemWidth > startMusicX;
+    const stretchableNaturalWidth = naturalMusicWidth - lastUnitBarWidth;
+    const stretchableTargetWidth = systemWidth - startMusicX - lastUnitBarWidth;
 
-    const justifyRatio = shouldJustify ? (systemWidth - startMusicX) / naturalMusicWidth : 1.0;
+    const justifyRatio =
+      shouldJustify && stretchableNaturalWidth > 0 && stretchableTargetWidth > 0
+        ? stretchableTargetWidth / stretchableNaturalWidth
+        : shouldJustify
+        ? (systemWidth - startMusicX) / naturalMusicWidth
+        : 1.0;
 
     const systemStaves: SystemStaff[] = effectivePrimaryStaves.map((staff) => {
       const sIdx = score.staves.findIndex((s) => s.id === staff.id);
