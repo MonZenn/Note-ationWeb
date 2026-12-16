@@ -119,12 +119,13 @@ export const ElementSvg: React.FC<Props> = ({
         : element.fingering?.trim()
         ? [element.fingering.trim()]
         : [];
-    const stemTopY =
-      !isWhole && element.stemDirection !== 'none' && !isDown && element.pitches.length > 0
-        ? beamInfo?.isBeamed
-          ? beamInfo.stemTipY
-          : topPitchY - getNoteStemLength(element.duration, voice, noteheadScale)
-        : topPitchY;
+    const hasUpStem =
+      !isWhole && element.stemDirection !== 'none' && !isDown && element.pitches.length > 0;
+    const noteTopEdgeY = hasUpStem
+      ? beamInfo?.isBeamed
+        ? beamInfo.stemTipY
+        : topPitchY - getNoteStemLength(element.duration, voice, noteheadScale)
+      : topPitchY - 5 * noteheadScale;
     const hasAboveArtic =
       isDown &&
       Boolean(
@@ -135,9 +136,9 @@ export const ElementSvg: React.FC<Props> = ({
           element.staccatissimo
       );
     const fingeringBaseY = Math.min(
-      centerY - 24 * scale,
-      stemTopY - 6 * scale,
-      hasAboveArtic ? articOffset - 4 * noteheadScale : Infinity,
+      centerY - 26 * scale,
+      noteTopEdgeY - (hasUpStem ? 7 : 8) * scale,
+      hasAboveArtic ? articOffset - 5 * noteheadScale : Infinity,
       element.ornament || element.fermata ? elevatedY - 10 * scale : Infinity
     );
 
