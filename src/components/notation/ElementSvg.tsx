@@ -125,7 +125,7 @@ export const ElementSvg: React.FC<Props> = ({
       ? beamInfo?.isBeamed
         ? beamInfo.stemTipY
         : topPitchY - getNoteStemLength(element.duration, voice, noteheadScale)
-      : topPitchY - 5 * noteheadScale;
+      : topPitchY - 6 * noteheadScale;
     const hasAboveArtic =
       isDown &&
       Boolean(
@@ -135,10 +135,11 @@ export const ElementSvg: React.FC<Props> = ({
           element.marcato ||
           element.staccatissimo
       );
+    const fingeringGap = hasUpStem ? Math.max(7, 8 * scale) : Math.max(9, 10 * scale);
     const fingeringBaseY = Math.min(
       centerY - 26 * scale,
-      noteTopEdgeY - (hasUpStem ? 7 : 8) * scale,
-      hasAboveArtic ? articOffset - 5 * noteheadScale : Infinity,
+      noteTopEdgeY - fingeringGap,
+      hasAboveArtic ? articOffset - 6 * noteheadScale : Infinity,
       element.ornament || element.fermata ? elevatedY - 10 * scale : Infinity
     );
 
@@ -571,7 +572,8 @@ export const ElementSvg: React.FC<Props> = ({
               y={fY}
               fontSize={`${Math.round(11 * noteheadScale)}px`}
               fontWeight="700"
-              fontFamily="Georgia, 'Times New Roman', serif"
+              fontFamily="'Times New Roman', Times, serif"
+              style={{ fontVariantNumeric: 'lining-nums' }}
               textAnchor="middle"
               fill="#0f172a"
               data-testid="note-fingering"
