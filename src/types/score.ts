@@ -17,6 +17,7 @@ export interface PitchItem {
   diatonicOffset: number; // 0 = Center staff line
   accidental?: AccidentalType;
   notehead?: NoteheadType;
+  fingering?: string;
 }
 
 export type SlurDirection = 'auto' | 'above' | 'below';
@@ -94,6 +95,7 @@ export interface NoteElement {
   staccatissimo?: boolean;
   fermata?: boolean;
   ornament?: NoteOrnament;
+  fingering?: string;
   lyric?: string;
   lyrics?: { [verseIndex: number]: string };
 }

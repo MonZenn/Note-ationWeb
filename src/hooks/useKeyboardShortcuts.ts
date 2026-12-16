@@ -64,13 +64,20 @@ export function mapKeyToScoreAction(
     // Triplet shortcut: Shift + 3 (or Shift + #)
     if (shiftKey && (key === '3' || key === '#')) return { type: 'BATCH_TOGGLE_TUPLET', actual: 3, normal: 2 };
 
+    // Fingering Shortcuts: Alt+0..5 (toggle fingering 0-5)
+    if (altKey && !shiftKey && ['0', '1', '2', '3', '4', '5'].includes(key)) {
+      return { type: 'SET_NOTE_FINGERING', fingering: key, toggle: true };
+    }
+
     // Duration keys: 1-6
-    if (key === '1') return { entryUpdate: { duration: 1 } };
-    if (key === '2') return { entryUpdate: { duration: 2 } };
-    if (key === '3' && !shiftKey) return { entryUpdate: { duration: 4 } };
-    if (key === '4') return { entryUpdate: { duration: 8 } };
-    if (key === '5') return { entryUpdate: { duration: 16 } };
-    if (key === '6') return { entryUpdate: { duration: 32 } };
+    if (!altKey) {
+      if (key === '1') return { entryUpdate: { duration: 1 } };
+      if (key === '2') return { entryUpdate: { duration: 2 } };
+      if (key === '3' && !shiftKey) return { entryUpdate: { duration: 4 } };
+      if (key === '4') return { entryUpdate: { duration: 8 } };
+      if (key === '5') return { entryUpdate: { duration: 16 } };
+      if (key === '6') return { entryUpdate: { duration: 32 } };
+    }
 
     // Hairpin Spanners: < / Shift+, (crescendo), > / Shift+. (decrescendo)
     if (key === '<' || (shiftKey && key === ',')) {
@@ -87,7 +94,11 @@ export function mapKeyToScoreAction(
     }
 
     // Ottava Spanners: Alt+8 / Option+8 for 8va, Alt+9 / Alt+Shift+8 for 8vb
+    // Fingering Shortcuts: Alt+0..5 (toggle fingering 0-5)
     if (altKey) {
+      if (!shiftKey && ['0', '1', '2', '3', '4', '5'].includes(key)) {
+        return { type: 'SET_NOTE_FINGERING', fingering: key, toggle: true };
+      }
       if ((key === '8' || key === '•') && !shiftKey) {
         return { type: 'TOGGLE_OTTAVA_RANGE', ottavaType: '8va' };
       }
@@ -311,7 +322,27 @@ export function handleKeyDown(
   }
 
   // Ottava Shortcuts: Alt + 8 (8va) / Alt + 9 or Alt + Shift + 8 (8vb)
+  // Fingering Shortcuts: Alt + 0..5 (toggle fingering 0-5 on note or selection)
   if (e.altKey && !isCtrl) {
+    if (!e.shiftKey) {
+      const fingerFromCode =
+        e.code === 'Digit0' ? '0' :
+        e.code === 'Digit1' ? '1' :
+        e.code === 'Digit2' ? '2' :
+        e.code === 'Digit3' ? '3' :
+        e.code === 'Digit4' ? '4' :
+        e.code === 'Digit5' ? '5' :
+        ['0', '1', '2', '3', '4', '5'].includes(e.key) ? e.key : null;
+      if (fingerFromCode !== null) {
+        e.preventDefault();
+        if (state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex) {
+          dispatch({ type: 'BATCH_SET_FINGERING', fingering: fingerFromCode, toggle: true });
+        } else {
+          dispatch({ type: 'SET_NOTE_FINGERING', fingering: fingerFromCode, toggle: true });
+        }
+        return;
+      }
+    }
     if ((e.key === '8' || e.key === '•' || e.code === 'Digit8') && !e.shiftKey) {
       e.preventDefault();
       dispatch({ type: 'TOGGLE_OTTAVA_RANGE', ottavaType: '8va' });

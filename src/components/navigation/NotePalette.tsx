@@ -129,6 +129,7 @@ type PopoverKey =
   | 'ottava'
   | 'tuplets'
   | 'expressions'
+  | 'fingering'
   | 'dynamics'
   | 'barlines'
   | 'drums'
@@ -196,6 +197,7 @@ export const NotePalette: React.FC<Props> = ({
 }) => {
   const hasActiveSelection = Boolean(selectedRange && selectedRange.startIndex !== selectedRange.endIndex);
   const [openPopover, setOpenPopover] = useState<PopoverKey>(null);
+  const [customFingering, setCustomFingering] = useState('');
   const paletteRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -211,6 +213,7 @@ export const NotePalette: React.FC<Props> = ({
   const isStaccatoActive = Boolean(entryState.staccato) || (activeElement?.type === 'note' && Boolean(activeElement.staccato));
   const isTenutoActive = activeElement?.type === 'note' && Boolean(activeElement.tenuto);
   const isAccentActive = activeElement?.type === 'note' && Boolean(activeElement.accent);
+  const activeFingering = activeElement?.type === 'note' ? activeElement.fingering : undefined;
   const isOttava8vaActive = activeElement?.type === 'note' && activeElement.ottava?.type === '8va';
   const isOttava8vbActive = activeElement?.type === 'note' && activeElement.ottava?.type === '8vb';
   const isOttava15maActive = activeElement?.type === 'note' && activeElement.ottava?.type === '15ma';
@@ -287,6 +290,14 @@ export const NotePalette: React.FC<Props> = ({
       ...prev,
       notehead: prev.notehead === nh ? undefined : nh,
     }));
+  };
+
+  const handleSetFingering = (fingering?: string, toggle: boolean = false) => {
+    if (hasActiveSelection) {
+      dispatch?.({ type: 'BATCH_SET_FINGERING', fingering, toggle });
+    } else {
+      dispatch?.({ type: 'SET_NOTE_FINGERING', fingering, toggle });
+    }
   };
 
   const handleQuickTuplet = (actual: number, normal: number) => {
@@ -765,6 +776,103 @@ export const NotePalette: React.FC<Props> = ({
               )}
             </div>
           </div>
+        </div>
+
+        {/* Fingering Popover */}
+        <div className="relative inline-block">
+          <button
+            type="button"
+            onClick={() => {
+              if (openPopover !== 'fingering') {
+                setCustomFingering(activeFingering || '');
+              }
+              setOpenPopover(openPopover === 'fingering' ? null : 'fingering');
+            }}
+            className={`${btnBase} border ${
+              openPopover === 'fingering' || Boolean(activeFingering)
+                ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-xs'
+                : 'bg-slate-50 text-slate-700 border-slate-200/90 hover:bg-white hover:text-slate-950'
+            }`}
+            title="Per-Note Fingering (Alt+0 to Alt+5)"
+            data-testid="btn-fingering-popover"
+          >
+            <span className="font-serif font-bold text-xs leading-none">
+              {activeFingering || '1'}
+            </span>
+            <span>Fingering</span>
+            <span className="text-[10px] opacity-70">▾</span>
+          </button>
+          {openPopover === 'fingering' && (
+            <div className="absolute left-0 top-full mt-1.5 z-30 bg-white border border-slate-200 rounded-xl shadow-xl p-2.5 min-w-[230px]">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                  Fingerings
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">Alt + 0–5</span>
+              </div>
+              <div className="grid grid-cols-6 gap-1 mb-2">
+                {(['0', '1', '2', '3', '4', '5'] as const).map((digit) => {
+                  const isSelected = activeFingering === digit;
+                  return (
+                    <button
+                      key={digit}
+                      type="button"
+                      onClick={() => {
+                        handleSetFingering(digit, true);
+                        setOpenPopover(null);
+                      }}
+                      className={`py-1.5 rounded-md border font-serif font-bold text-xs cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                          : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-blue-50 hover:border-blue-400'
+                      }`}
+                      title={digit === '0' ? 'Open String (0)' : `Finger ${digit}`}
+                      data-testid={`btn-fingering-${digit}`}
+                    >
+                      {digit}
+                    </button>
+                  );
+                })}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSetFingering(customFingering, false);
+                  setOpenPopover(null);
+                }}
+                className="flex items-center gap-1 mb-2"
+              >
+                <input
+                  type="text"
+                  value={customFingering}
+                  onChange={(e) => setCustomFingering(e.target.value)}
+                  placeholder="Custom (e.g. 1-2, T, 4(0))"
+                  maxLength={12}
+                  className="flex-1 min-w-0 px-2 py-1 text-xs border border-slate-300 rounded-md bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  data-testid="input-custom-fingering"
+                />
+                <button
+                  type="submit"
+                  className="px-2 py-1 rounded-md text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                  data-testid="btn-apply-custom-fingering"
+                >
+                  Set
+                </button>
+              </form>
+              <button
+                type="button"
+                onClick={() => {
+                  handleSetFingering(undefined, false);
+                  setCustomFingering('');
+                  setOpenPopover(null);
+                }}
+                className="w-full py-1 rounded-md text-xs font-medium text-slate-600 hover:text-red-700 bg-slate-50 hover:bg-red-50 border border-slate-200 hover:border-red-200 cursor-pointer transition-colors"
+                data-testid="btn-clear-fingering"
+              >
+                Clear Fingering
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Dynamics Popover */}

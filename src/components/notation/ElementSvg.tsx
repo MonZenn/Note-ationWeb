@@ -108,6 +108,39 @@ export const ElementSvg: React.FC<Props> = ({
 
     const fermataY = elevatedY;
 
+    // Fingering positioning (above staff, stem, articulations, ornaments/fermata)
+    const pitchFingerings = [...element.pitches]
+      .sort((a, b) => a.diatonicOffset - b.diatonicOffset)
+      .map((p) => p.fingering?.trim())
+      .filter((f): f is string => Boolean(f));
+    const fingeringLines =
+      pitchFingerings.length > 0
+        ? pitchFingerings
+        : element.fingering?.trim()
+        ? [element.fingering.trim()]
+        : [];
+    const stemTopY =
+      !isWhole && element.stemDirection !== 'none' && !isDown && element.pitches.length > 0
+        ? beamInfo?.isBeamed
+          ? beamInfo.stemTipY
+          : topPitchY - getNoteStemLength(element.duration, voice, noteheadScale)
+        : topPitchY;
+    const hasAboveArtic =
+      isDown &&
+      Boolean(
+        element.staccato ||
+          element.tenuto ||
+          element.accent ||
+          element.marcato ||
+          element.staccatissimo
+      );
+    const fingeringBaseY = Math.min(
+      centerY - 24 * scale,
+      stemTopY - 6 * scale,
+      hasAboveArtic ? articOffset - 4 * noteheadScale : Infinity,
+      element.ornament || element.fermata ? elevatedY - 10 * scale : Infinity
+    );
+
     // Tie & Slur coordinates
     const tieY = bottomPitchY + 8 * noteheadScale;
     const slurY = isDown ? topPitchY - 4.5 * scale : bottomPitchY + 4.5 * scale;
@@ -526,6 +559,27 @@ export const ElementSvg: React.FC<Props> = ({
             data-y={ornamentY}
           />
         )}
+
+        {/* Per-note / Per-pitch Fingerings */}
+        {fingeringLines.map((finger, fIdx) => {
+          const fY = fingeringBaseY - fIdx * 11 * noteheadScale;
+          return (
+            <text
+              key={`fingering-${fIdx}`}
+              x={noteheadCenterX}
+              y={fY}
+              fontSize={`${Math.round(11 * noteheadScale)}px`}
+              fontWeight="700"
+              fontFamily="Georgia, 'Times New Roman', serif"
+              textAnchor="middle"
+              fill="#0f172a"
+              data-testid="note-fingering"
+              data-y={fY}
+            >
+              {finger}
+            </text>
+          );
+        })}
 
         {/* Tie Out Curve (fallback when not resolved as a spanner) */}
         {element.tieOut && !hasResolvedTie && (

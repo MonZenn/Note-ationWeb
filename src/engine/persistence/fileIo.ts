@@ -388,6 +388,12 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
                   error: `Invalid note at staff ${i}, element ${j}: invalid pitch "notehead" '${p.notehead}'.`,
                 };
               }
+              if (p && typeof p === 'object' && p.fingering !== undefined && typeof p.fingering !== 'string') {
+                return {
+                  success: false,
+                  error: `Invalid note at staff ${i}, element ${j}: pitch "fingering" must be a string.`,
+                };
+              }
             }
           }
 
@@ -481,6 +487,13 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
             return {
               success: false,
               error: `Invalid note at staff ${i}, element ${j}: invalid "ornament" '${elem.ornament}'. Expected trill, mordent, or turn.`,
+            };
+          }
+
+          if (elem.fingering !== undefined && typeof elem.fingering !== 'string') {
+            return {
+              success: false,
+              error: `Invalid note at staff ${i}, element ${j}: "fingering" must be a string.`,
             };
           }
 

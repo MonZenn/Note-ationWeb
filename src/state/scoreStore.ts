@@ -74,6 +74,8 @@ export type ScoreAction =
   | { type: 'SET_NOTEHEAD'; notehead: NoteheadType }
   | { type: 'BATCH_CYCLE_NOTEHEAD' }
   | { type: 'BATCH_SET_NOTEHEAD'; notehead: NoteheadType }
+  | { type: 'SET_NOTE_FINGERING'; fingering?: string; toggle?: boolean }
+  | { type: 'BATCH_SET_FINGERING'; fingering?: string; toggle?: boolean }
   | { type: 'LOAD_SCORE'; score: Score }
   | { type: 'SET_STAFF_LYRICS'; staffIndex: number; lyrics: string[] }
   | { type: 'SET_STAFF_VERSES'; staffIndex: number; verses: string[][] }
@@ -675,6 +677,82 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
 
       const newElements = [...staff.elements];
       newElements[targetIndex] = updatedNote;
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
+    case 'SET_NOTE_FINGERING': {
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff || staff.elements.length === 0) return state;
+      let targetIndex = -1;
+      if (state.cursorIndex < staff.elements.length && staff.elements[state.cursorIndex]?.type === 'note') {
+        targetIndex = state.cursorIndex;
+      } else if (state.cursorIndex > 0 && staff.elements[state.cursorIndex - 1]?.type === 'note') {
+        targetIndex = state.cursorIndex - 1;
+      } else if (staff.elements[0]?.type === 'note') {
+        targetIndex = 0;
+      }
+      if (targetIndex === -1) return state;
+      const targetElement = staff.elements[targetIndex] as NoteElement;
+
+      const normalized = action.fingering?.trim() || '';
+      const shouldClear = !normalized || (action.toggle && targetElement.fingering === normalized);
+
+      const cleanedPitches = targetElement.pitches.map((p) => {
+        if (p.fingering === undefined) return p;
+        const { fingering: _, ...restPitch } = p;
+        return restPitch;
+      });
+
+      let updatedNote: NoteElement;
+      if (shouldClear) {
+        const { fingering: _, ...restNote } = targetElement;
+        updatedNote = { ...restNote, pitches: cleanedPitches };
+      } else {
+        updatedNote = { ...targetElement, pitches: cleanedPitches, fingering: normalized };
+      }
+
+      const newElements = [...staff.elements];
+      newElements[targetIndex] = updatedNote;
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
+    case 'BATCH_SET_FINGERING': {
+      if (!state.selectedRange) return state;
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff) return state;
+      const { start, end } = resolveBatchRange(staff.elements, state.selectedRange);
+      if (start === end) return state;
+
+      const notesInRange = staff.elements
+        .slice(start, end)
+        .filter((e): e is NoteElement => e.type === 'note');
+      if (notesInRange.length === 0) return state;
+
+      const normalized = action.fingering?.trim() || '';
+      const shouldClear =
+        !normalized || (action.toggle && notesInRange.every((n) => n.fingering === normalized));
+
+      const newElements = staff.elements.map((elem, idx) => {
+        if (idx >= start && idx < end && elem.type === 'note') {
+          const cleanedPitches = elem.pitches.map((p) => {
+            if (p.fingering === undefined) return p;
+            const { fingering: _, ...restPitch } = p;
+            return restPitch;
+          });
+          if (shouldClear) {
+            const { fingering: _, ...restNote } = elem;
+            return { ...restNote, pitches: cleanedPitches };
+          }
+          return { ...elem, pitches: cleanedPitches, fingering: normalized };
+        }
+        return elem;
+      });
 
       const newStaves = [...state.present.staves];
       newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
