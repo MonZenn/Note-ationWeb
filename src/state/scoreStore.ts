@@ -121,7 +121,8 @@ export type ScoreAction =
   | { type: 'TOGGLE_OTTAVA_RANGE'; ottavaType: OttavaType }
   | { type: 'COPY_SELECTION' }
   | { type: 'CUT_SELECTION' }
-  | { type: 'PASTE_CLIPBOARD' }
+  | { type: 'PASTE_CLIPBOARD'; elements?: MusicElement[] }
+  | { type: 'SET_CLIPBOARD'; elements: MusicElement[] | null }
   | {
       type: 'INSERT_TEXT';
       category: TextCategory;
@@ -2481,18 +2482,26 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
       };
     }
 
+    case 'SET_CLIPBOARD': {
+      return {
+        ...state,
+        clipboard: action.elements ? (JSON.parse(JSON.stringify(action.elements)) as MusicElement[]) : null,
+      };
+    }
+
     case 'PASTE_CLIPBOARD': {
-      if (!state.clipboard || state.clipboard.length === 0) return state;
+      const sourceClipboard = action.elements && action.elements.length > 0 ? action.elements : state.clipboard;
+      if (!sourceClipboard || sourceClipboard.length === 0) return state;
       const staff = state.present.staves[state.activeStaffIndex];
       if (!staff) return state;
 
       const idMap = new Map<string, string>();
-      state.clipboard.forEach((elem) => {
+      sourceClipboard.forEach((elem) => {
         const newId = `${elem.type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         idMap.set(elem.id, newId);
       });
 
-      const pastedElements: MusicElement[] = state.clipboard.map((elem) => {
+      const pastedElements: MusicElement[] = sourceClipboard.map((elem) => {
         const cloned = JSON.parse(JSON.stringify(elem)) as MusicElement;
         cloned.id =
           idMap.get(elem.id) ||
@@ -2517,6 +2526,17 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
             };
           } else {
             delete cloned.hairpin;
+          }
+        }
+
+        if (cloned.type === 'note' && cloned.glissando) {
+          if (idMap.has(cloned.glissando.targetNoteId)) {
+            cloned.glissando = {
+              ...cloned.glissando,
+              targetNoteId: idMap.get(cloned.glissando.targetNoteId)!,
+            };
+          } else {
+            delete cloned.glissando;
           }
         }
 

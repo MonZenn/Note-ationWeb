@@ -3,6 +3,7 @@ import { ScoreAction, ScoreState } from '../state/scoreStore';
 import { DurationValue, AccidentalType, TextCategory, NoteElement, NoteheadType, TupletDisplayMode, TupletPlacement } from '../types/score';
 import { playPitchAudition } from '../engine/audio/synth';
 import { getStaffContextAt, getOttavaShiftAt } from '../utils/pitchUtils';
+import { readSharedClipboard, readSystemClipboardElements } from '../engine/persistence/clipboardIo';
 
 export interface ActiveTupletEntry {
   actual: number;
@@ -849,6 +850,22 @@ export function handleKeyDown(
             0.3
           );
         }
+      }
+      if (mapped.type === 'PASTE_CLIPBOARD') {
+        const freshLocal = readSharedClipboard();
+        if (freshLocal && freshLocal.length > 0) {
+          dispatch({ type: 'PASTE_CLIPBOARD', elements: freshLocal });
+          return;
+        }
+        dispatch(mapped);
+        if (!state.clipboard || state.clipboard.length === 0) {
+          readSystemClipboardElements().then((sysElems) => {
+            if (sysElems && sysElems.length > 0) {
+              dispatch({ type: 'PASTE_CLIPBOARD', elements: sysElems });
+            }
+          });
+        }
+        return;
       }
       dispatch(mapped);
     }

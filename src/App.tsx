@@ -26,6 +26,13 @@ import { getStaffContextAt } from './utils/pitchUtils';
 import { getMeasureIndexAtCursor } from './engine/layout/measureUtils';
 import { getActiveKeyAndClefAtMeasure } from './engine/layout/geometry';
 import { downloadScoreFile, deserializeScore } from './engine/persistence/fileIo';
+import {
+  CLIPBOARD_STORAGE_KEY,
+  parseClipboardElements,
+  readSharedClipboard,
+  readSystemClipboardElements,
+  writeSharedClipboard,
+} from './engine/persistence/clipboardIo';
 import { RecognizedInkAction } from './engine/ink/musicInkRecognizer';
 import { loadHomusCnnModel } from './engine/ink/homusCnn';
 
@@ -101,6 +108,61 @@ export default function App() {
     const mediaStandalone = typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches;
     return navStandalone || mediaStandalone;
   });
+
+  // Cross-tab clipboard synchronization via localStorage + system clipboard
+  const skipClipboardBroadcastRef = useRef<boolean>(true);
+  useEffect(() => {
+    const syncFromShared = (elements: ReturnType<typeof readSharedClipboard>) => {
+      if (elements && elements.length > 0) {
+        skipClipboardBroadcastRef.current = true;
+        dispatch({ type: 'SET_CLIPBOARD', elements });
+      }
+    };
+
+    syncFromShared(readSharedClipboard());
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === CLIPBOARD_STORAGE_KEY) {
+        syncFromShared(parseClipboardElements(e.newValue));
+      }
+    };
+    const handleFocus = () => {
+      syncFromShared(readSharedClipboard());
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (skipClipboardBroadcastRef.current) {
+      skipClipboardBroadcastRef.current = false;
+      return;
+    }
+    if (state.clipboard && state.clipboard.length > 0) {
+      writeSharedClipboard(state.clipboard);
+    }
+  }, [state.clipboard]);
+
+  const handlePasteClipboard = () => {
+    const freshLocal = readSharedClipboard();
+    if (freshLocal && freshLocal.length > 0) {
+      dispatch({ type: 'PASTE_CLIPBOARD', elements: freshLocal });
+      return;
+    }
+    if (state.clipboard && state.clipboard.length > 0) {
+      dispatch({ type: 'PASTE_CLIPBOARD' });
+      return;
+    }
+    readSystemClipboardElements().then((sysElems) => {
+      if (sysElems && sysElems.length > 0) {
+        dispatch({ type: 'PASTE_CLIPBOARD', elements: sysElems });
+      }
+    });
+  };
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -633,7 +695,7 @@ export default function App() {
         onOpenPageSetup={() => setIsPageSetupOpen(true)}
         onCopy={() => dispatch({ type: 'COPY_SELECTION' })}
         onCut={() => dispatch({ type: 'CUT_SELECTION' })}
-        onPaste={() => dispatch({ type: 'PASTE_CLIPBOARD' })}
+        onPaste={handlePasteClipboard}
         canPaste={Boolean(state.clipboard && state.clipboard.length > 0)}
         deviceMode={deviceMode}
         onToggleDeviceMode={handleToggleDeviceMode}
