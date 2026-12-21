@@ -346,13 +346,66 @@ export function playTone(
         osc.connect(masterGain);
       }
 
-      // Airy, flutey decay envelope
-      masterGain.gain.setValueAtTime(0.0001, now);
-      masterGain.gain.linearRampToValueAtTime(0.24 * vol, now + 0.025);
-      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+      // Faint glassy 2nd harmonic partial for authentic silver flageolet sheen
+      const partial2 = ctx.createOscillator();
+      partial2.type = 'sine';
+      partial2.frequency.setValueAtTime(harmonicFreq * 2, now);
+      const partial2Gain = ctx.createGain();
+      partial2Gain.gain.setValueAtTime(0.11, now);
+      partial2.connect(partial2Gain);
+      partial2Gain.connect(masterGain);
 
+      // Subtle sustained bow-hair whisper noise (real bowed string flageolet airiness)
+      if (ctx.createBuffer && ctx.createBufferSource) {
+        try {
+          const sr = ctx.sampleRate || 44100;
+          const noiseDur = Math.max(0.08, durationSec + 0.04);
+          const frames = Math.max(1, Math.floor(sr * noiseDur));
+          const buf = ctx.createBuffer(1, frames, sr);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < frames; i++) {
+            data[i] = Math.random() * 2 - 1;
+          }
+          const bowNoise = ctx.createBufferSource();
+          bowNoise.buffer = buf;
+
+          const bowGain = ctx.createGain();
+          bowGain.gain.setValueAtTime(0.032 * vol, now);
+
+          if (ctx.createBiquadFilter) {
+            const bowFilter = ctx.createBiquadFilter();
+            bowFilter.type = 'bandpass';
+            bowFilter.frequency.setValueAtTime(Math.min(7000, Math.max(2200, harmonicFreq * 1.4)), now);
+            bowFilter.Q.setValueAtTime(2.4, now);
+            bowNoise.connect(bowFilter);
+            bowFilter.connect(bowGain);
+          } else {
+            bowNoise.connect(bowGain);
+          }
+          bowGain.connect(masterGain);
+          bowNoise.start(now);
+          bowNoise.stop(now + noiseDur);
+        } catch {
+          // Ignore noise error in minimal AudioContext mocks
+        }
+      }
+
+      // Bowed flageolet envelope: gentle bow-catch attack, sustained singing body, soft release
+      const attack = isSlurred ? Math.min(0.03, durationSec * 0.2) : Math.min(0.075, durationSec * 0.28);
+      const release = Math.min(0.09, durationSec * 0.25);
+      const sustainEnd = Math.max(now + attack + 0.01, now + durationSec - release);
+      const peakGain = 0.28 * vol;
+
+      masterGain.gain.setValueAtTime(0.0001, now);
+      masterGain.gain.linearRampToValueAtTime(peakGain, now + attack);
+      masterGain.gain.setValueAtTime(peakGain * 0.92, sustainEnd);
+      masterGain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec + (isSlurred ? 0.04 : 0.02));
+
+      const stopAt = now + durationSec + 0.06;
       osc.start(now);
-      osc.stop(now + durationSec + 0.05);
+      osc.stop(stopAt);
+      partial2.start(now);
+      partial2.stop(stopAt);
       return;
     }
 

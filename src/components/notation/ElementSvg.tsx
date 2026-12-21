@@ -252,13 +252,17 @@ export const ElementSvg: React.FC<Props> = ({
               {(() => {
                 const effHead = pitch.notehead ?? element.notehead ?? 'standard';
                 if (effHead === 'diamond') {
+                  const isArtificialHarmonicDiamond =
+                    element.pitches.length >= 2 &&
+                    element.pitches.some((p) => (p.notehead ?? element.notehead ?? 'standard') === 'standard');
+                  const renderHollowDiamond = isHollow || isArtificialHarmonicDiamond;
                   return (
                     <path
                       d={MUSIC_GLYPHS.noteheadDiamondBlack}
                       transform={`translate(${noteheadCenterX}, ${y}) scale(${voiceScale})`}
-                      fill={isHollow ? 'none' : '#0f172a'}
+                      fill={isArtificialHarmonicDiamond ? '#ffffff' : isHollow ? 'none' : '#0f172a'}
                       stroke="#0f172a"
-                      strokeWidth={isHollow ? 1.8 * voiceScale : 1.2 * voiceScale}
+                      strokeWidth={renderHollowDiamond ? 1.8 * voiceScale : 1.2 * voiceScale}
                       data-testid="notehead-diamond"
                     />
                   );

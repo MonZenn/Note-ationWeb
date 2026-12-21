@@ -283,12 +283,10 @@ export const NotePalette: React.FC<Props> = ({
   const handleNoteheadClick = (nh: NoteheadType) => {
     if (hasActiveSelection) {
       dispatch?.({ type: 'BATCH_SET_NOTEHEAD', notehead: nh });
-    } else {
-      dispatch?.({ type: 'SET_NOTEHEAD', notehead: nh });
     }
     setEntryState((prev) => ({
       ...prev,
-      notehead: prev.notehead === nh ? undefined : nh,
+      notehead: nh === 'standard' ? undefined : prev.notehead === nh ? undefined : nh,
     }));
   };
 
@@ -502,6 +500,20 @@ export const NotePalette: React.FC<Props> = ({
                 );
               })}
             </div>
+            <div className="h-px bg-slate-200 my-1.5" />
+            <button
+              type="button"
+              onClick={() => {
+                dispatch?.({ type: 'TOGGLE_ARTIFICIAL_HARMONIC', intervalSteps: 3 });
+                setOpenPopover(null);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between cursor-pointer bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-colors"
+              title="Add/remove Violin artificial harmonic (base standard note + hollow diamond touch-4th above)"
+              data-testid="btn-artificial-harmonic"
+            >
+              <span>◇ Artificial Harmonic (+4th)</span>
+              <span className="text-[10px] opacity-75">Violin</span>
+            </button>
           </div>
         </div>
 

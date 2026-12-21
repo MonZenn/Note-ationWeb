@@ -75,6 +75,7 @@ export type ScoreAction =
   | { type: 'SET_NOTEHEAD'; notehead: NoteheadType }
   | { type: 'BATCH_CYCLE_NOTEHEAD' }
   | { type: 'BATCH_SET_NOTEHEAD'; notehead: NoteheadType }
+  | { type: 'TOGGLE_ARTIFICIAL_HARMONIC'; intervalSteps?: number }
   | { type: 'SET_NOTE_FINGERING'; fingering?: string; toggle?: boolean }
   | { type: 'BATCH_SET_FINGERING'; fingering?: string; toggle?: boolean }
   | { type: 'LOAD_SCORE'; score: Score }
@@ -459,9 +460,11 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
       if (exists) return state;
 
       // Preserve existing note-level notehead on existing pitches when adding a pitch with a different notehead
+      const existingHead = targetElement.notehead || 'standard';
+      const addingDifferentHead = Boolean(action.pitch.notehead && action.pitch.notehead !== existingHead);
       const existingPitches = targetElement.pitches.map((p) =>
-        p.notehead === undefined && targetElement.notehead
-          ? { ...p, notehead: targetElement.notehead }
+        p.notehead === undefined && (targetElement.notehead || addingDifferentHead)
+          ? { ...p, notehead: existingHead }
           : p
       );
       const newPitch = {
@@ -469,8 +472,9 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
         ...(action.pitch.notehead ? { notehead: action.pitch.notehead } : {}),
       };
 
+      const { notehead: _droppedNotehead, ...baseNoteWithoutHead } = targetElement;
       const updatedNote: NoteElement = {
-        ...targetElement,
+        ...(addingDifferentHead ? baseNoteWithoutHead : targetElement),
         pitches: [...existingPitches, newPitch].sort((a, b) => a.diatonicOffset - b.diatonicOffset),
       };
 
@@ -679,6 +683,76 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
 
       const newElements = [...staff.elements];
       newElements[targetIndex] = updatedNote;
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
+    case 'TOGGLE_ARTIFICIAL_HARMONIC': {
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff || staff.elements.length === 0) return state;
+
+      const intervalSteps = action.intervalSteps ?? 3; // Diatonic 4th (+3 steps) by default
+      const hasMultiSelection = Boolean(
+        state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex
+      );
+
+      const targetIndices: number[] = [];
+      if (hasMultiSelection && state.selectedRange) {
+        const { start, end } = resolveBatchRange(staff.elements, state.selectedRange);
+        for (let i = start; i < end; i++) {
+          if (staff.elements[i]?.type === 'note') targetIndices.push(i);
+        }
+      } else {
+        let targetIndex = -1;
+        if (state.cursorIndex < staff.elements.length && staff.elements[state.cursorIndex]?.type === 'note') {
+          targetIndex = state.cursorIndex;
+        } else if (state.cursorIndex > 0 && staff.elements[state.cursorIndex - 1]?.type === 'note') {
+          targetIndex = state.cursorIndex - 1;
+        } else {
+          targetIndex = staff.elements.findIndex((e) => e.type === 'note');
+        }
+        if (targetIndex !== -1) targetIndices.push(targetIndex);
+      }
+
+      if (targetIndices.length === 0) return state;
+
+      const isArtificialHarmonic = (n: NoteElement): boolean => {
+        if (n.pitches.length !== 2) return false;
+        const lowHead = n.pitches[0].notehead ?? n.notehead ?? 'standard';
+        const highHead = n.pitches[1].notehead ?? n.notehead ?? 'standard';
+        return lowHead === 'standard' && highHead === 'diamond';
+      };
+
+      const allAlreadyHarmonic = targetIndices.every((idx) =>
+        isArtificialHarmonic(staff.elements[idx] as NoteElement)
+      );
+
+      const newElements = [...staff.elements];
+      for (const idx of targetIndices) {
+        const note = staff.elements[idx] as NoteElement;
+        if (note.pitches.length === 0) continue;
+        const { notehead: _dropHead, ...noteWithoutHead } = note;
+
+        if (allAlreadyHarmonic) {
+          const { notehead: _dropPitchHead, ...basePitch } = note.pitches[0];
+          newElements[idx] = {
+            ...noteWithoutHead,
+            pitches: [basePitch],
+          };
+        } else {
+          const basePitch = note.pitches[0];
+          const upperOffset = basePitch.diatonicOffset + intervalSteps;
+          newElements[idx] = {
+            ...noteWithoutHead,
+            pitches: [
+              { ...basePitch, notehead: 'standard' },
+              { diatonicOffset: upperOffset, notehead: 'diamond' },
+            ],
+          };
+        }
+      }
 
       const newStaves = [...state.present.staves];
       newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
