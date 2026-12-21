@@ -1,7 +1,7 @@
-import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType, ClefType, AccidentalType } from '../../types/score';
+import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType, ClefType, AccidentalType, TremoloStrokes } from '../../types/score';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
 import { parseChordToMidi } from '../../utils/chordUtils';
-import { playTone, stopAllAudio, preloadInstruments } from './synth';
+import { playTone, playTremolo, stopAllAudio, preloadInstruments } from './synth';
 
 export const DYNAMIC_GAINS: Record<DynamicMark, number> = {
   ppp: 0.20,
@@ -148,6 +148,11 @@ export interface PlaybackEvent {
   isSlurContinuation?: boolean;
   isTiedContinuation?: boolean;
   isTrill?: boolean;
+  trillUpperMidis?: number[];
+  tremoloStrokes?: TremoloStrokes;
+  tremoloStepSec?: number;
+  tremoloTargetMidis?: number[];
+  isTremoloContinuation?: boolean;
   measureIndex?: number;
   prevMidiPitches?: number[];
   isChordSymbol?: boolean;
@@ -691,6 +696,9 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
       isSlurred: boolean;
       isSlurContinuation: boolean;
       isTiedContinuation?: boolean;
+      isTremoloContinuation?: boolean;
+      trillUpperMidis?: number[];
+      quarterSec: number;
       dynamicGain: number;
       measureIndex: number;
       prevMidiPitches?: number[];
@@ -823,6 +831,22 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
             );
           });
 
+          const trillUpperMidis =
+            element.ornament === 'trill'
+              ? element.pitches.map((p) => {
+                  const upperOffset = p.diatonicOffset + 1;
+                  const upperAccidental = measureAccidentals.get(upperOffset);
+                  return (
+                    diatonicOffsetToMidi(
+                      upperOffset,
+                      currentClef,
+                      upperAccidental,
+                      currentKeyAccidentalsCount
+                    ) + currentNoteOttavaShift
+                  );
+                })
+              : undefined;
+
           if (activeOttavaTargetId && element.id === activeOttavaTargetId) {
             activeOttavaTargetId = null;
             activeOttavaShift = 0;
@@ -853,6 +877,8 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
             nominalDurationSec,
             isSlurred,
             isSlurContinuation,
+            trillUpperMidis,
+            quarterSec: currentMeasureQuarterSec,
             dynamicGain: currentDynamicGain,
             measureIndex,
             prevMidiPitches,
@@ -956,6 +982,38 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
       }
     }
 
+    // Resolve two-note tremolos: if target immediately follows head in time, alternate across combined duration
+    const tremoloTargetMidisByIdx = new Map<number, number[]>();
+    for (let i = 0; i < staffNotes.length; i++) {
+      const head = staffNotes[i];
+      if (head.isTiedContinuation || head.isTremoloContinuation || !head.noteElem.tremolo?.targetNoteId) continue;
+
+      const targetId = head.noteElem.tremolo.targetNoteId;
+      const targetIdx = staffNotes.findIndex((n, idx) => idx > i && n.noteElem.id === targetId);
+      if (targetIdx !== -1) {
+        const target = staffNotes[targetIdx];
+        tremoloTargetMidisByIdx.set(i, [...target.midiPitches]);
+
+        const expectedStart = head.startTimeSec + head.nominalDurationSec;
+        if (Math.abs(target.startTimeSec - expectedStart) <= 0.005) {
+          head.durationSec += target.durationSec;
+          target.isTremoloContinuation = true;
+        }
+      } else {
+        const targetElem = staff.elements.find(
+          (e): e is NoteElement => e.type === 'note' && e.id === targetId
+        );
+        if (targetElem && targetElem.pitches.length > 0) {
+          tremoloTargetMidisByIdx.set(
+            i,
+            targetElem.pitches.map((p) =>
+              diatonicOffsetToMidi(p.diatonicOffset, currentClef, p.accidental, currentKeyAccidentalsCount)
+            )
+          );
+        }
+      }
+    }
+
     // Interpolate dynamic gains for notes within hairpins
     const resolvedGains = staffNotes.map((n) => n.dynamicGain);
     for (let i = 0; i < staffNotes.length; i++) {
@@ -1037,6 +1095,17 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
         }
       }
 
+      const tremoloStrokes = sn.noteElem.tremolo?.strokes;
+      const tremoloStepSec =
+        tremoloStrokes === 1
+          ? sn.quarterSec / 2
+          : tremoloStrokes === 2
+          ? sn.quarterSec / 4
+          : tremoloStrokes === 3
+          ? Math.min(0.085, sn.quarterSec / 8)
+          : undefined;
+      const tremoloTargetMidis = tremoloTargetMidisByIdx.get(idx);
+
       events.push({
         staffIndex,
         elementIndex: sn.elementIndex,
@@ -1048,7 +1117,10 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
         isSlurred: sn.isSlurred,
         isSlurContinuation: sn.isSlurContinuation,
         isTiedContinuation: sn.isTiedContinuation,
-        ...(sn.noteElem.ornament === 'trill' ? { isTrill: true } : {}),
+        ...(sn.isTremoloContinuation ? { isTremoloContinuation: true } : {}),
+        ...(sn.noteElem.ornament === 'trill' ? { isTrill: true, trillUpperMidis: sn.trillUpperMidis } : {}),
+        ...(tremoloStrokes ? { tremoloStrokes, tremoloStepSec } : {}),
+        ...(tremoloTargetMidis ? { tremoloTargetMidis } : {}),
         ...(sn.isMordent ? { isMordent: true } : {}),
         ...(sn.isTurn ? { isTurn: true } : {}),
         ...(sn.isTenuto ? { isTenuto: true } : {}),
@@ -1146,46 +1218,60 @@ export class ScorePlaybackScheduler {
       const delayMs = Math.max(0, (evt.startTimeSec - startTimeOffsetSec) * 1000);
       const timeout = setTimeout(() => {
         if (!this.isRunning) return;
-        if (!evt.isTiedContinuation) {
-          evt.midiPitches.forEach((pitch, pIdx) => {
-            const effNotehead = evt.pitchNoteheads?.[pIdx] ?? evt.notehead;
-            if (
-              evt.glissandoTargetMidi !== undefined ||
-              evt.glissandoStyle !== undefined ||
-              evt.isMordent !== undefined ||
-              evt.isTurn !== undefined ||
-              evt.isTenuto !== undefined ||
-              effNotehead !== undefined
-            ) {
-              const prevMidi = evt.prevMidiPitches && evt.prevMidiPitches.length > 0 ? evt.prevMidiPitches[0] : undefined;
-              playTone(
-                pitch,
-                evt.durationSec,
-                evt.instrument,
-                evt.volume,
-                evt.isSlurred ?? false,
-                evt.isSlurContinuation ?? false,
-                Boolean(evt.isTrill),
-                prevMidi,
-                evt.glissandoTargetMidi,
-                evt.glissandoStyle,
-                evt.isMordent,
-                evt.isTurn,
-                evt.isTenuto,
-                effNotehead
-              );
-            } else {
-              playTone(
-                pitch,
-                evt.durationSec,
-                evt.instrument,
-                evt.volume,
-                evt.isSlurred ?? false,
-                evt.isSlurContinuation ?? false,
-                Boolean(evt.isTrill)
-              );
-            }
-          });
+        if (!evt.isTiedContinuation && !evt.isTremoloContinuation) {
+          if (evt.tremoloStrokes && evt.tremoloStepSec) {
+            playTremolo(
+              evt.midiPitches,
+              evt.durationSec,
+              evt.tremoloStepSec,
+              evt.instrument,
+              evt.volume,
+              evt.tremoloTargetMidis
+            );
+          } else {
+            evt.midiPitches.forEach((pitch, pIdx) => {
+              const effNotehead = evt.pitchNoteheads?.[pIdx] ?? evt.notehead;
+              const trillUpperMidi = evt.trillUpperMidis?.[pIdx];
+              if (
+                evt.glissandoTargetMidi !== undefined ||
+                evt.glissandoStyle !== undefined ||
+                evt.isMordent !== undefined ||
+                evt.isTurn !== undefined ||
+                evt.isTenuto !== undefined ||
+                effNotehead !== undefined ||
+                trillUpperMidi !== undefined
+              ) {
+                const prevMidi = evt.prevMidiPitches && evt.prevMidiPitches.length > 0 ? evt.prevMidiPitches[0] : undefined;
+                playTone(
+                  pitch,
+                  evt.durationSec,
+                  evt.instrument,
+                  evt.volume,
+                  evt.isSlurred ?? false,
+                  evt.isSlurContinuation ?? false,
+                  Boolean(evt.isTrill),
+                  prevMidi,
+                  evt.glissandoTargetMidi,
+                  evt.glissandoStyle,
+                  evt.isMordent,
+                  evt.isTurn,
+                  evt.isTenuto,
+                  effNotehead,
+                  trillUpperMidi
+                );
+              } else {
+                playTone(
+                  pitch,
+                  evt.durationSec,
+                  evt.instrument,
+                  evt.volume,
+                  evt.isSlurred ?? false,
+                  evt.isSlurContinuation ?? false,
+                  Boolean(evt.isTrill)
+                );
+              }
+            });
+          }
         }
         onTick?.(evt.staffIndex, evt.elementIndex);
       }, delayMs);

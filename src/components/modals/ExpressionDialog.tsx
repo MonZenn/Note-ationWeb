@@ -1,5 +1,5 @@
 import React from 'react';
-import { MusicElement, NoteArticulation, NoteOrnament, isOrnament } from '../../types/score';
+import { MusicElement, NoteArticulation, NoteOrnament, TremoloStrokes, isOrnament } from '../../types/score';
 import { MUSIC_GLYPHS } from '../../utils/musicGlyphs';
 import { X, Sparkles } from 'lucide-react';
 
@@ -8,6 +8,8 @@ export interface ExpressionDialogProps {
   onClose: () => void;
   activeElement?: MusicElement | null;
   onToggleExpression: (expression: NoteArticulation | NoteOrnament) => void;
+  onToggleTremolo?: (strokes: TremoloStrokes, mode: 'single' | 'two-note') => void;
+  hasMultiNoteSelection?: boolean;
 }
 
 interface ExpressionOption {
@@ -127,7 +129,7 @@ const EXPRESSION_OPTIONS: ExpressionOption[] = [
     id: 'trill',
     label: 'Trill',
     category: 'ornament',
-    desc: 'Rapid alternation with upper pitch (+2 semitones)',
+    desc: 'Rapid alternation with upper diatonic pitch in key',
     icon: (
       <svg
         viewBox="0 -8 15 12"
@@ -212,8 +214,12 @@ export const ExpressionDialog: React.FC<ExpressionDialogProps> = ({
   onClose,
   activeElement,
   onToggleExpression,
+  onToggleTremolo,
+  hasMultiNoteSelection = false,
 }) => {
   if (!isOpen) return null;
+
+  const activeTremolo = activeElement?.type === 'note' ? activeElement.tremolo : undefined;
 
   const renderSection = (
     title: string,
@@ -341,6 +347,125 @@ export const ExpressionDialog: React.FC<ExpressionDialogProps> = ({
 
           {/* Section 3: Melodic Ornaments */}
           {renderSection('Melodic Ornaments', 'ornament')}
+
+          {onToggleTremolo && (
+            <>
+              <div className="h-px bg-slate-200" />
+              <div>
+                <div className="flex items-center justify-between mb-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Tremolo
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    {hasMultiNoteSelection
+                      ? '2+ notes selected: Two-note pairs first & last'
+                      : 'Single note or pair with next note'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      { strokes: 1 as TremoloStrokes, mode: 'single' as const, label: 'Single Tremolo (1)', desc: 'Repeated 8th strokes on note' },
+                      { strokes: 2 as TremoloStrokes, mode: 'single' as const, label: 'Single Tremolo (2)', desc: 'Repeated 16th strokes on note' },
+                      { strokes: 3 as TremoloStrokes, mode: 'single' as const, label: 'Single Tremolo (3)', desc: 'Rapid 32nd / unmeasured strokes' },
+                      { strokes: 1 as TremoloStrokes, mode: 'two-note' as const, label: '2-Note Tremolo (1)', desc: 'Alternate 2 notes (8th speed)' },
+                      { strokes: 2 as TremoloStrokes, mode: 'two-note' as const, label: '2-Note Tremolo (2)', desc: 'Alternate 2 notes (16th speed)' },
+                      { strokes: 3 as TremoloStrokes, mode: 'two-note' as const, label: '2-Note Tremolo (3)', desc: 'Alternate 2 notes (rapid 32nd)' },
+                    ]
+                  ).map((opt) => {
+                    const isActive = Boolean(
+                      activeTremolo &&
+                        activeTremolo.strokes === opt.strokes &&
+                        (opt.mode === 'two-note'
+                          ? Boolean(activeTremolo.targetNoteId)
+                          : !activeTremolo.targetNoteId)
+                    );
+                    return (
+                      <button
+                        key={`tremolo-${opt.mode}-${opt.strokes}`}
+                        type="button"
+                        aria-pressed={isActive}
+                        data-active={isActive ? 'true' : 'false'}
+                        data-testid={`expr-option-tremolo-${opt.mode}-${opt.strokes}`}
+                        onClick={() => onToggleTremolo(opt.strokes, opt.mode)}
+                        className={`p-3 rounded-lg border transition-all cursor-pointer group text-left flex flex-col items-start gap-1 relative ${
+                          isActive
+                            ? 'border-blue-500 bg-blue-50/80 text-blue-900 shadow-sm ring-1 ring-blue-500'
+                            : 'border-slate-200 hover:border-blue-400 hover:bg-slate-50 text-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between w-full">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-xs font-bold ${
+                                isActive
+                                  ? 'text-blue-900'
+                                  : 'text-slate-800 group-hover:text-blue-600'
+                              }`}
+                            >
+                              {opt.label}
+                            </span>
+                            {isActive && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider bg-blue-600 text-white rounded">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`flex items-center justify-center ${
+                              isActive
+                                ? 'text-blue-600'
+                                : 'text-slate-700 group-hover:text-blue-600'
+                            }`}
+                          >
+                            {opt.mode === 'single' ? (
+                              <svg viewBox="0 0 20 20" className="w-5 h-5" stroke="currentColor" fill="none">
+                                <line x1="10" y1="2" x2="10" y2="18" strokeWidth="1.6" />
+                                {Array.from({ length: opt.strokes }).map((_, idx) => {
+                                  const y = 10 + (idx - (opt.strokes - 1) / 2) * 3.8;
+                                  return (
+                                    <line
+                                      key={idx}
+                                      x1="5"
+                                      y1={y + 1.8}
+                                      x2="15"
+                                      y2={y - 1.8}
+                                      strokeWidth="2.2"
+                                    />
+                                  );
+                                })}
+                              </svg>
+                            ) : (
+                              <svg viewBox="0 0 26 20" className="w-6 h-5" stroke="currentColor" fill="none">
+                                <line x1="4" y1="3" x2="4" y2="17" strokeWidth="1.5" />
+                                <line x1="22" y1="3" x2="22" y2="17" strokeWidth="1.5" />
+                                {Array.from({ length: opt.strokes }).map((_, idx) => {
+                                  const y = 7 + idx * 3.5;
+                                  return (
+                                    <line
+                                      key={idx}
+                                      x1="7"
+                                      y1={y}
+                                      x2="19"
+                                      y2={y}
+                                      strokeWidth="2.2"
+                                    />
+                                  );
+                                })}
+                              </svg>
+                            )}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-slate-500 leading-tight mt-0.5">
+                          {opt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Footer */}

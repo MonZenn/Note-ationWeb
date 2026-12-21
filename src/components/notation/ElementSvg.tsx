@@ -443,6 +443,56 @@ export const ElementSvg: React.FC<Props> = ({
           });
         })()}
 
+        {/* Single-note Tremolo strokes (1, 2, or 3 angled bars across stem or above/below whole note) */}
+        {element.tremolo && !element.tremolo.targetNoteId && element.pitches.length > 0 && (() => {
+          const strokes = element.tremolo.strokes;
+          const hasStem = !isWhole && element.stemDirection !== 'none';
+          const halfW = 5.5 * noteheadScale;
+          const tiltY = 2.4 * noteheadScale;
+          const spacing = 4.6 * noteheadScale;
+
+          let centerBarX: number;
+          let centerBarY: number;
+
+          if (hasStem) {
+            centerBarX = (isDown ? 1.5 : 12.5) * scale + shiftX;
+            const stemLen = getNoteStemLength(element.duration, voice, noteheadScale);
+            const yTip = beamInfo?.isBeamed
+              ? beamInfo.stemTipY
+              : isDown
+              ? bottomPitchY + stemLen
+              : topPitchY - stemLen;
+            const yAnchor = isDown ? bottomPitchY : topPitchY;
+            centerBarY = (yAnchor + yTip) / 2;
+          } else {
+            centerBarX = noteheadCenterX;
+            centerBarY = topPitchY - 12 * noteheadScale;
+          }
+
+          const startOffset = -((strokes - 1) * spacing) / 2;
+
+          return (
+            <g data-testid="tremolo-single" data-strokes={strokes}>
+              {Array.from({ length: strokes }).map((_, sIdx) => {
+                const barY = centerBarY + startOffset + sIdx * spacing;
+                return (
+                  <line
+                    key={`trem-${sIdx}`}
+                    x1={centerBarX - halfW}
+                    y1={barY + tiltY}
+                    x2={centerBarX + halfW}
+                    y2={barY - tiltY}
+                    stroke="#0f172a"
+                    strokeWidth={2.5 * noteheadScale}
+                    strokeLinecap="butt"
+                    data-testid="tremolo-stroke"
+                  />
+                );
+              })}
+            </g>
+          );
+        })()}
+
         {/* Articulations: Staccato dot */}
         {element.staccato && (
           <circle cx={noteheadCenterX} cy={staccatoY} r={2 * voiceScale} fill="#0f172a" data-testid="staccato-dot" data-y={staccatoY} />

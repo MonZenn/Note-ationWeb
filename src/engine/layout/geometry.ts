@@ -1005,6 +1005,101 @@ export function computeGlissandoGeometry(
   };
 }
 
+export interface TremoloBeamLine {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface TremoloSpannerGeometry {
+  strokes: 1 | 2 | 3;
+  beams: TremoloBeamLine[];
+  strokeWidth: number;
+}
+
+export function computeTremoloGeometry(
+  sourceNote: NoteElement,
+  targetNote: NoteElement,
+  sourcePos: { x: number } | number,
+  targetPos: { x: number } | number,
+  centerY: number = 40,
+  scale: number = 1.0,
+  voice?: 'voice-1' | 'voice-2'
+): TremoloSpannerGeometry | null {
+  if (!sourceNote.pitches || sourceNote.pitches.length === 0) return null;
+  if (!targetNote.pitches || targetNote.pitches.length === 0) return null;
+
+  const strokes = sourceNote.tremolo?.strokes ?? 3;
+  const sX = typeof sourcePos === 'number' ? sourcePos : sourcePos.x;
+  const tX = typeof targetPos === 'number' ? targetPos : targetPos.x;
+
+  const sOffsets = sourceNote.pitches.map((p) => p.diatonicOffset);
+  const tOffsets = targetNote.pitches.map((p) => p.diatonicOffset);
+  const sTopY = calculatePitchY(centerY, Math.max(...sOffsets), scale);
+  const sBottomY = calculatePitchY(centerY, Math.min(...sOffsets), scale);
+  const tTopY = calculatePitchY(centerY, Math.max(...tOffsets), scale);
+  const tBottomY = calculatePitchY(centerY, Math.min(...tOffsets), scale);
+
+  const sIsWhole = sourceNote.duration === 1 || sourceNote.stemDirection === 'none';
+  const tIsWhole = targetNote.duration === 1 || targetNote.stemDirection === 'none';
+
+  const sDown = getEffectiveStemDirection(sourceNote, voice) === 'down';
+  const tDown = getEffectiveStemDirection(targetNote, voice) === 'down';
+
+  const sStemX = sX + (sIsWhole ? 14 : sDown ? 1.5 : 12.5) * scale;
+  const tStemX = tX + (tIsWhole ? 0 : tDown ? 1.5 : 12.5) * scale;
+
+  const sStemLen = getNoteStemLength(sourceNote.duration, voice, scale);
+  const tStemLen = getNoteStemLength(targetNote.duration, voice, scale);
+
+  let baseY1: number;
+  let baseY2: number;
+  let stackDir: 1 | -1;
+
+  if (sIsWhole && tIsWhole) {
+    baseY1 = (sTopY + sBottomY) / 2 - ((strokes - 1) * 5.2 * scale) / 2;
+    baseY2 = (tTopY + tBottomY) / 2 - ((strokes - 1) * 5.2 * scale) / 2;
+    stackDir = 1;
+  } else {
+    baseY1 = sIsWhole
+      ? (sTopY + sBottomY) / 2
+      : sDown
+      ? sBottomY + sStemLen - 4 * scale
+      : sTopY - sStemLen + 4 * scale;
+    baseY2 = tIsWhole
+      ? (tTopY + tBottomY) / 2
+      : tDown
+      ? tBottomY + tStemLen - 4 * scale
+      : tTopY - tStemLen + 4 * scale;
+    // Stack beams inward toward the noteheads
+    stackDir = (!sIsWhole && sDown) || (sIsWhole && tDown) ? -1 : 1;
+  }
+
+  const rawDx = tStemX - sStemX;
+  const inset = Math.min(6 * scale, Math.max(2 * scale, rawDx * 0.14));
+  const x1 = sStemX + inset;
+  const x2 = Math.max(x1 + 8 * scale, tStemX - inset);
+
+  const beamSpacing = 5.2 * scale;
+  const beams: TremoloBeamLine[] = [];
+  for (let i = 0; i < strokes; i++) {
+    const dy = i * beamSpacing * stackDir;
+    beams.push({
+      x1,
+      y1: baseY1 + dy,
+      x2,
+      y2: baseY2 + dy,
+    });
+  }
+
+  return {
+    strokes,
+    beams,
+    strokeWidth: 3.2 * scale,
+  };
+}
+
 export function computeSlurGeometry(
   startNote: NoteElement,
   endNote: NoteElement,

@@ -26,6 +26,7 @@ import {
   resolveStaffTies,
   computeTieGeometry,
   computeGlissandoGeometry,
+  computeTremoloGeometry,
   resolveStaffOttavas,
   computeOttavaGeometry,
   getFinalBarlineLayout,
@@ -536,6 +537,53 @@ export const StaffSvg: React.FC<Props> = ({
     }
   });
 
+  // Two-Note Tremolo Spanners
+  const tremoloPaths: React.ReactNode[] = [];
+  positionedElements.forEach(({ element, x: elemX }) => {
+    if (element.type === 'note' && element.tremolo?.targetNoteId) {
+      const targetPosItem = positionedElements.find(
+        (p) => p.element.id === element.tremolo?.targetNoteId && p.element.type === 'note'
+      );
+      const targetNoteElem = targetPosItem?.element as NoteElement | undefined;
+
+      if (targetNoteElem && targetPosItem) {
+        const tremGeom = computeTremoloGeometry(
+          element,
+          targetNoteElem,
+          { x: elemX },
+          { x: targetPosItem.x },
+          centerY,
+          scale,
+          hasSubstaff ? 'voice-1' : undefined
+        );
+        if (tremGeom) {
+          tremoloPaths.push(
+            <g
+              key={`tremolo-${element.id}-${element.tremolo.targetNoteId}`}
+              className="tremolo-spanner"
+              data-testid="tremolo-spanner"
+              data-strokes={tremGeom.strokes}
+            >
+              {tremGeom.beams.map((beam, bIdx) => (
+                <line
+                  key={`trem-beam-${bIdx}`}
+                  x1={beam.x1}
+                  y1={beam.y1}
+                  x2={beam.x2}
+                  y2={beam.y2}
+                  stroke="#0f172a"
+                  strokeWidth={tremGeom.strokeWidth}
+                  strokeLinecap="butt"
+                  data-testid="tremolo-beam"
+                />
+              ))}
+            </g>
+          );
+        }
+      }
+    }
+  });
+
   // Ottava Spanners (TASK-31)
   const ottavaPaths: React.ReactNode[] = [];
   const elementsForOttavas = fullStaffElements || effectiveStaff.elements;
@@ -593,6 +641,7 @@ export const StaffSvg: React.FC<Props> = ({
   const substaffSlurPaths: React.ReactNode[] = [];
   const substaffHairpinPaths: React.ReactNode[] = [];
   const substaffGlissandoPaths: React.ReactNode[] = [];
+  const substaffTremoloPaths: React.ReactNode[] = [];
   const substaffOttavaPaths: React.ReactNode[] = [];
   if (substaffElements && substaffPositioned.length > 0) {
     substaffPositioned.forEach(({ element }) => {
@@ -743,6 +792,51 @@ export const StaffSvg: React.FC<Props> = ({
                     {glissGeom.text}
                   </text>
                 )}
+              </g>
+            );
+          }
+        }
+      }
+    });
+
+    substaffPositioned.forEach(({ element, x: elemX }) => {
+      if (element.type === 'note' && element.tremolo?.targetNoteId) {
+        const targetPosItem = substaffPositioned.find(
+          (p) => p.element.id === element.tremolo?.targetNoteId && p.element.type === 'note'
+        );
+        const targetNoteElem = targetPosItem?.element as NoteElement | undefined;
+
+        if (targetNoteElem && targetPosItem) {
+          const tremGeom = computeTremoloGeometry(
+            element,
+            targetNoteElem,
+            { x: elemX },
+            { x: targetPosItem.x },
+            centerY,
+            scale * 0.8,
+            'voice-2'
+          );
+          if (tremGeom) {
+            substaffTremoloPaths.push(
+              <g
+                key={`sub-tremolo-${element.id}-${element.tremolo.targetNoteId}`}
+                className="tremolo-spanner"
+                data-testid="tremolo-spanner"
+                data-strokes={tremGeom.strokes}
+              >
+                {tremGeom.beams.map((beam, bIdx) => (
+                  <line
+                    key={`sub-trem-beam-${bIdx}`}
+                    x1={beam.x1}
+                    y1={beam.y1}
+                    x2={beam.x2}
+                    y2={beam.y2}
+                    stroke="#0f172a"
+                    strokeWidth={tremGeom.strokeWidth}
+                    strokeLinecap="butt"
+                    data-testid="tremolo-beam"
+                  />
+                ))}
               </g>
             );
           }
@@ -1532,6 +1626,10 @@ export const StaffSvg: React.FC<Props> = ({
       {/* Glissando Spanners (TASK-30) */}
       {glissandoPaths}
       {substaffGlissandoPaths}
+
+      {/* Two-Note Tremolo Spanners */}
+      {tremoloPaths}
+      {substaffTremoloPaths}
 
       {/* Ottava Spanners (TASK-31) */}
       {ottavaPaths}

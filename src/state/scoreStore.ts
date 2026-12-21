@@ -31,6 +31,7 @@ import {
   NoteheadType,
   TupletDisplayMode,
   TupletPlacement,
+  TremoloStrokes,
 } from '../types/score';
 import { compileLyricPartsToVerses } from '../utils/lyricUtils';
 
@@ -110,6 +111,7 @@ export type ScoreAction =
   | { type: 'TOGGLE_SLUR_RANGE'; direction?: SlurDirection }
   | { type: 'CYCLE_SLUR_DIRECTION' }
   | { type: 'TOGGLE_GLISSANDO_RANGE'; style?: GlissandoStyle; text?: 'gliss.' | 'port.' | 'none' }
+  | { type: 'TOGGLE_TREMOLO'; strokes?: TremoloStrokes; mode?: 'auto' | 'single' | 'two-note' }
   | { type: 'TOGGLE_BEAM' }
   | { type: 'BATCH_TOGGLE_BEAM' }
   | { type: 'BATCH_TOGGLE_TUPLET'; actual?: number; normal?: number; bracket?: boolean; displayMode?: TupletDisplayMode; placement?: TupletPlacement }
@@ -1981,6 +1983,126 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
       }
     }
 
+    case 'TOGGLE_TREMOLO': {
+      const staff = state.present.staves[state.activeStaffIndex];
+      if (!staff || staff.elements.length === 0) return state;
+
+      const strokes: TremoloStrokes = action.strokes ?? 3;
+      const mode = action.mode ?? 'auto';
+
+      const hasMultiSelection = Boolean(
+        state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex
+      );
+
+      if (hasMultiSelection && state.selectedRange) {
+        const { start, end } = resolveBatchRange(staff.elements, state.selectedRange);
+        const notesWithIndices: { note: NoteElement; index: number }[] = [];
+        for (let i = start; i < end; i++) {
+          const elem = staff.elements[i];
+          if (elem && elem.type === 'note') {
+            notesWithIndices.push({ note: elem, index: i });
+          }
+        }
+
+        if (mode === 'single' && notesWithIndices.length > 0) {
+          const allHaveSameSingle = notesWithIndices.every(
+            ({ note }) => note.tremolo && !note.tremolo.targetNoteId && note.tremolo.strokes === strokes
+          );
+          const newElements = [...staff.elements];
+          for (const { note, index } of notesWithIndices) {
+            if (allHaveSameSingle) {
+              const updated: NoteElement = { ...note };
+              delete updated.tremolo;
+              newElements[index] = updated;
+            } else {
+              newElements[index] = { ...note, tremolo: { strokes } };
+            }
+          }
+          const newStaves = [...state.present.staves];
+          newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+          return pushHistory(state, { ...state.present, staves: newStaves });
+        }
+
+        if (notesWithIndices.length >= 2) {
+          const first = notesWithIndices[0];
+          const last = notesWithIndices[notesWithIndices.length - 1];
+          const isSameTwoNote =
+            first.note.tremolo?.targetNoteId === last.note.id &&
+            first.note.tremolo.strokes === strokes;
+
+          const newElements = [...staff.elements];
+          if (isSameTwoNote) {
+            const updatedFirst: NoteElement = { ...first.note };
+            delete updatedFirst.tremolo;
+            newElements[first.index] = updatedFirst;
+          } else {
+            newElements[first.index] = {
+              ...first.note,
+              tremolo: {
+                strokes,
+                targetNoteId: last.note.id,
+              },
+            };
+          }
+          const newStaves = [...state.present.staves];
+          newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+          return pushHistory(state, { ...state.present, staves: newStaves });
+        }
+      }
+
+      // Single-note cursor fallback
+      let targetIndex = -1;
+      if (state.cursorIndex < staff.elements.length && staff.elements[state.cursorIndex]?.type === 'note') {
+        targetIndex = state.cursorIndex;
+      } else if (state.cursorIndex > 0 && staff.elements[state.cursorIndex - 1]?.type === 'note') {
+        targetIndex = state.cursorIndex - 1;
+      } else {
+        targetIndex = staff.elements.findIndex((e) => e.type === 'note');
+      }
+
+      if (targetIndex === -1) return state;
+      const targetNote = staff.elements[targetIndex] as NoteElement;
+      const newElements = [...staff.elements];
+
+      if (mode === 'two-note') {
+        if (targetNote.tremolo?.targetNoteId && targetNote.tremolo.strokes === strokes) {
+          const updated: NoteElement = { ...targetNote };
+          delete updated.tremolo;
+          newElements[targetIndex] = updated;
+        } else {
+          let nextNoteIndex = -1;
+          for (let i = targetIndex + 1; i < staff.elements.length; i++) {
+            if (staff.elements[i].type === 'note') {
+              nextNoteIndex = i;
+              break;
+            }
+          }
+          if (nextNoteIndex === -1) return state;
+          const nextNote = staff.elements[nextNoteIndex] as NoteElement;
+          newElements[targetIndex] = {
+            ...targetNote,
+            tremolo: { strokes, targetNoteId: nextNote.id },
+          };
+        }
+      } else {
+        // Single-note tremolo on target note (or remove existing single-note tremolo with same strokes)
+        if (targetNote.tremolo && !targetNote.tremolo.targetNoteId && targetNote.tremolo.strokes === strokes) {
+          const updated: NoteElement = { ...targetNote };
+          delete updated.tremolo;
+          newElements[targetIndex] = updated;
+        } else {
+          newElements[targetIndex] = {
+            ...targetNote,
+            tremolo: { strokes },
+          };
+        }
+      }
+
+      const newStaves = [...state.present.staves];
+      newStaves[state.activeStaffIndex] = { ...staff, elements: newElements };
+      return pushHistory(state, { ...state.present, staves: newStaves });
+    }
+
     case 'CYCLE_SLUR_DIRECTION': {
       const staff = state.present.staves[state.activeStaffIndex];
       if (!staff || staff.elements.length === 0) return state;
@@ -2332,6 +2454,17 @@ export function scoreReducer(state: ScoreState, action: ScoreAction): ScoreState
             };
           } else {
             delete cloned.ottava;
+          }
+        }
+
+        if (cloned.type === 'note' && cloned.tremolo?.targetNoteId) {
+          if (idMap.has(cloned.tremolo.targetNoteId)) {
+            cloned.tremolo = {
+              ...cloned.tremolo,
+              targetNoteId: idMap.get(cloned.tremolo.targetNoteId)!,
+            };
+          } else {
+            delete cloned.tremolo;
           }
         }
 

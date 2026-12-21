@@ -1403,6 +1403,9 @@ export default function App() {
         isOpen={isExpressionOpen}
         onClose={() => setIsExpressionOpen(false)}
         activeElement={activeElement}
+        hasMultiNoteSelection={Boolean(
+          state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex
+        )}
         onToggleExpression={(expr) => {
           const hasActiveSelection = Boolean(
             state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex
@@ -1412,6 +1415,9 @@ export default function App() {
           } else {
             dispatch({ type: 'TOGGLE_NOTE_EXPRESSION', expression: expr });
           }
+        }}
+        onToggleTremolo={(strokes, mode) => {
+          dispatch({ type: 'TOGGLE_TREMOLO', strokes, mode });
         }}
       />
 

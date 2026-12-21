@@ -241,7 +241,8 @@ export function playTone(
   isMordent?: boolean,
   isTurn?: boolean,
   isTenuto?: boolean,
-  notehead?: NoteheadType
+  notehead?: NoteheadType,
+  trillUpperMidi?: number
 ): void {
   try {
     const ctx = getAudioContext();
@@ -275,11 +276,12 @@ export function playTone(
     if (!isGlissandoHead && !isDiamondHarmonic) {
       const bus = getMasterBus(ctx);
       if (isTrill) {
+        const upperMidi = trillUpperMidi ?? (midi + 2);
         const stepSec = Math.max(0.065, Math.min(0.09, durationSec / 4));
-        const steps = Math.max(2, Math.min(10, Math.floor(durationSec / stepSec)));
+        const steps = Math.max(2, Math.min(120, Math.floor(durationSec / stepSec)));
         if (tryPlaySampledNote(ctx, bus, midi, stepSec * 1.15, inst, vol, { isSlurred: true, startOffsetSec: 0 })) {
           for (let s = 1; s < steps; s++) {
-            const p = s % 2 === 1 ? midi + 2 : midi;
+            const p = s % 2 === 1 ? upperMidi : midi;
             const rem = Math.max(stepSec, durationSec - s * stepSec);
             tryPlaySampledNote(ctx, bus, p, s === steps - 1 ? rem : stepSec * 1.15, inst, vol * 0.94, {
               isSlurred: true,
@@ -1642,7 +1644,7 @@ export function playTone(
     }
 
     if (isTrill) {
-      const trillFreq = midiToFrequency(midi + 2);
+      const trillFreq = midiToFrequency(trillUpperMidi ?? (midi + 2));
       const ratio = trillFreq / fundamentalFreq;
       const step = 0.1;
       let stepIndex = 1;
@@ -1709,6 +1711,65 @@ export function playTone(
     });
   } catch (err) {
     console.warn('AudioContext playback error:', err);
+  }
+}
+
+export function playTremolo(
+  midiPitches: number[],
+  durationSec: number,
+  stepSec: number,
+  instrument?: InstrumentType | string,
+  volume: number = 1.0,
+  targetMidiPitches?: number[]
+): void {
+  if (midiPitches.length === 0 || durationSec <= 0) return;
+  const safeStepSec = Math.max(0.045, Math.min(stepSec, durationSec));
+  const steps = Math.max(2, Math.min(160, Math.round(durationSec / safeStepSec)));
+  const actualStepSec = durationSec / steps;
+  const inst = (instrument || 'piano') as InstrumentType;
+  const vol = Math.max(0, Math.min(1, volume));
+  const hasTwoNotes = Boolean(targetMidiPitches && targetMidiPitches.length > 0);
+
+  try {
+    const ctx = getAudioContext();
+    if (ctx) {
+      const bus = getMasterBus(ctx);
+      if (tryPlaySampledNote(ctx, bus, midiPitches[0], actualStepSec * 1.08, inst, vol, { isSlurred: true, startOffsetSec: 0 })) {
+        for (let pIdx = 1; pIdx < midiPitches.length; pIdx++) {
+          tryPlaySampledNote(ctx, bus, midiPitches[pIdx], actualStepSec * 1.08, inst, vol, { isSlurred: true, startOffsetSec: 0 });
+        }
+        for (let s = 1; s < steps; s++) {
+          const pitches = hasTwoNotes && s % 2 === 1 ? targetMidiPitches! : midiPitches;
+          const rem = Math.max(actualStepSec, durationSec - s * actualStepSec);
+          const stepDur = s === steps - 1 ? rem : actualStepSec * 1.08;
+          const stepVol = s % 2 === 1 ? vol * 0.94 : vol;
+          for (const p of pitches) {
+            tryPlaySampledNote(ctx, bus, p, stepDur, inst, stepVol, {
+              isSlurred: true,
+              startOffsetSec: s * actualStepSec,
+            });
+          }
+        }
+        return;
+      }
+    }
+  } catch {
+    // Fall back to synthesized strokes below
+  }
+
+  for (let s = 0; s < steps; s++) {
+    const pitches = hasTwoNotes && s % 2 === 1 ? targetMidiPitches! : midiPitches;
+    const stepDur = s === steps - 1 ? Math.max(actualStepSec, durationSec - s * actualStepSec) : actualStepSec * 1.05;
+    const stepVol = s % 2 === 1 ? vol * 0.94 : vol;
+    const delayMs = s * actualStepSec * 1000;
+    if (s === 0) {
+      pitches.forEach((p) => playTone(p, stepDur, inst, stepVol, true, false));
+    } else {
+      const tId = setTimeout(() => {
+        pitches.forEach((p) => playTone(p, stepDur, inst, stepVol, true, true));
+      }, delayMs);
+      activeGlissandoTimeouts.push(tId);
+    }
   }
 }
 

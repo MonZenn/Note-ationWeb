@@ -534,6 +534,17 @@ export const NotePalette: React.FC<Props> = ({
           >
             Gliss
           </button>
+          <button
+            type="button"
+            onClick={() => dispatch?.({ type: 'TOGGLE_TREMOLO', strokes: 3, mode: 'auto' })}
+            className={`${btnBase} ${
+              activeElement?.type === 'note' && activeElement.tremolo ? btnActive : btnIdle
+            }`}
+            title="Tremolo (Select 2 notes for alternating tremolo, or 1 note for single-note tremolo)"
+            data-testid="btn-tremolo"
+          >
+            Trem
+          </button>
 
           {/* Ottava Popover */}
           <div className="relative inline-block">

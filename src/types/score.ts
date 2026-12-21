@@ -43,6 +43,13 @@ export interface OttavaSpanner {
   targetNoteId: string;
 }
 
+export type TremoloStrokes = 1 | 2 | 3;
+
+export interface TremoloSpanner {
+  strokes: TremoloStrokes;
+  targetNoteId?: string;
+}
+
 export type NoteArticulation =
   | 'staccato'
   | 'tenuto'
@@ -87,6 +94,7 @@ export interface NoteElement {
   glissando?: GlissandoSpanner;
   glissandoOut?: boolean;
   ottava?: OttavaSpanner;
+  tremolo?: TremoloSpanner;
   // Articulations & Expressions
   staccato?: boolean;
   tenuto?: boolean;

@@ -474,6 +474,18 @@ export function deserializeScore(jsonString: string): { success: true; score: Sc
             }
           }
 
+          if (elem.tremolo !== undefined) {
+            if (!elem.tremolo || typeof elem.tremolo !== 'object' || Array.isArray(elem.tremolo)) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: "tremolo" must be an object.` };
+            }
+            if (elem.tremolo.strokes !== 1 && elem.tremolo.strokes !== 2 && elem.tremolo.strokes !== 3) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: invalid "tremolo.strokes" '${elem.tremolo.strokes}'. Expected 1, 2, or 3.` };
+            }
+            if (elem.tremolo.targetNoteId !== undefined && (typeof elem.tremolo.targetNoteId !== 'string' || elem.tremolo.targetNoteId.trim().length === 0)) {
+              return { success: false, error: `Invalid note at staff ${i}, element ${j}: "tremolo.targetNoteId" must be a non-empty string.` };
+            }
+          }
+
           for (const prop of NOTE_BOOLEAN_EXPRESSIONS) {
             if (elem[prop] !== undefined && typeof elem[prop] !== 'boolean') {
               return {
