@@ -1,5 +1,6 @@
 import { Score, MusicElement, FlowMarkType, InstrumentType, DynamicMark, NoteElement, TempoElement, TextElement, GlissandoStyle, OttavaType, TimeSignatureElement, NoteheadType, ClefType, AccidentalType, TremoloStrokes } from '../../types/score';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
+import { getTwoNoteTremoloHalvedIds } from '../layout/geometry';
 import { parseChordToMidi } from '../../utils/chordUtils';
 import { playTone, playTremolo, stopAllAudio, preloadInstruments } from './synth';
 
@@ -173,13 +174,16 @@ export function computeQuarterDurationSec(tempo: TempoElement): number {
   return 60 / effectiveQuarterBpm;
 }
 
-function getElementMetricBeats(elem: MusicElement): number {
+function getElementMetricBeats(elem: MusicElement, tremoloHalvedIds?: Set<string>): number {
   if (elem.type === 'note' || elem.type === 'rest') {
     let beats = 4 / elem.duration;
     if (elem.dots === 1) beats *= 1.5;
     else if (elem.dots === 2) beats *= 1.75;
     if (elem.tuplet && elem.tuplet.actual > 0 && elem.tuplet.normal > 0) {
       beats *= elem.tuplet.normal / elem.tuplet.actual;
+    }
+    if (elem.type === 'note' && tremoloHalvedIds?.has(elem.id)) {
+      beats *= 0.5;
     }
     return beats;
   }
@@ -492,6 +496,7 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
     for (const sm of staffMeasures) {
       const mData = sm[m];
       if (!mData) continue;
+      const mTremHalved = getTwoNoteTremoloHalvedIds(mData.elements.map((e) => e.element));
       let beatOffset = 0;
       for (const item of mData.elements) {
         if (item.element.type === 'tempo') {
@@ -515,7 +520,7 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
             }
           }
         } else {
-          beatOffset += getElementMetricBeats(item.element);
+          beatOffset += getElementMetricBeats(item.element, mTremHalved);
         }
       }
     }
@@ -565,6 +570,7 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
     for (const sm of staffMeasures) {
       const mData = sm[m];
       if (!mData) continue;
+      const mTremHalved = getTwoNoteTremoloHalvedIds(mData.elements.map((e) => e.element));
       let sBeats = 0;
       let sDurSec = 0;
       let sQSec = prevailingQuarterSec;
@@ -577,13 +583,16 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
         }
 
         if (item.element.type === 'note' || item.element.type === 'rest') {
-          const beats = getElementMetricBeats(item.element);
+          const beats = getElementMetricBeats(item.element, mTremHalved);
           sBeats += beats;
           let durSec = (4 / item.element.duration) * sQSec;
           if (item.element.dots === 1) durSec *= 1.5;
           else if (item.element.dots === 2) durSec *= 1.75;
           if (item.element.tuplet && item.element.tuplet.actual > 0 && item.element.tuplet.normal > 0) {
             durSec *= item.element.tuplet.normal / item.element.tuplet.actual;
+          }
+          if (item.element.type === 'note' && mTremHalved.has(item.element.id)) {
+            durSec *= 0.5;
           }
           if (item.element.fermata) {
             durSec *= 2.0;
@@ -726,6 +735,7 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
       let currentMeasureQuarterSec = sequenceStepInitialQuarterSec[seqIdx] ?? initialQuarterDurationSec;
       let measureBeatOffset = 0;
       const mChanges = measureTempoChanges[measureIndex] || [];
+      const measureTremoloHalvedIds = getTwoNoteTremoloHalvedIds(measure.elements.map((e) => e.element));
 
       interface StaffChordItem {
         elementIndex: number;
@@ -793,6 +803,9 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
           else if (element.dots === 2) durationSec *= 1.75;
           if (element.tuplet && element.tuplet.actual > 0 && element.tuplet.normal > 0) {
             durationSec *= element.tuplet.normal / element.tuplet.actual;
+          }
+          if (measureTremoloHalvedIds.has(element.id)) {
+            durationSec *= 0.5;
           }
           const nominalDurationSec = durationSec;
 
@@ -893,7 +906,7 @@ export function generatePlaybackEvents(score: Score): PlaybackEvent[] {
           } else {
             currentTimeSec += nominalDurationSec;
           }
-          measureBeatOffset += getElementMetricBeats(element);
+          measureBeatOffset += getElementMetricBeats(element, measureTremoloHalvedIds);
         } else if (element.type === 'rest') {
           const beatFraction = 4 / element.duration;
           let durationSec = beatFraction * currentMeasureQuarterSec;

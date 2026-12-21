@@ -27,6 +27,7 @@ import {
   computeTieGeometry,
   computeGlissandoGeometry,
   computeTremoloGeometry,
+  getTwoNoteTremoloStemDirection,
   resolveStaffOttavas,
   computeOttavaGeometry,
   getFinalBarlineLayout,
@@ -539,6 +540,7 @@ export const StaffSvg: React.FC<Props> = ({
 
   // Two-Note Tremolo Spanners
   const tremoloPaths: React.ReactNode[] = [];
+  const tremoloStemDirectionMap = new Map<string, 'up' | 'down'>();
   positionedElements.forEach(({ element, x: elemX }) => {
     if (element.type === 'note' && element.tremolo?.targetNoteId) {
       const targetPosItem = positionedElements.find(
@@ -547,6 +549,14 @@ export const StaffSvg: React.FC<Props> = ({
       const targetNoteElem = targetPosItem?.element as NoteElement | undefined;
 
       if (targetNoteElem && targetPosItem) {
+        const sharedDir = getTwoNoteTremoloStemDirection(
+          element,
+          targetNoteElem,
+          hasSubstaff ? 'voice-1' : undefined
+        );
+        tremoloStemDirectionMap.set(element.id, sharedDir);
+        tremoloStemDirectionMap.set(targetNoteElem.id, sharedDir);
+
         const tremGeom = computeTremoloGeometry(
           element,
           targetNoteElem,
@@ -1420,7 +1430,13 @@ export const StaffSvg: React.FC<Props> = ({
             className={isClickable ? 'cursor-pointer' : undefined}
           >
             <ElementSvg
-              element={element}
+              element={
+                element.type === 'note' &&
+                element.stemDirection === 'auto' &&
+                tremoloStemDirectionMap.has(element.id)
+                  ? { ...element, stemDirection: tremoloStemDirectionMap.get(element.id)! }
+                  : element
+              }
               x={x}
               centerY={centerY}
               clef={effectiveStaff.initialClef}

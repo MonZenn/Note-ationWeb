@@ -1,5 +1,5 @@
 import { MusicElement, Score } from '../../types/score';
-import { getElementWidth, STAFF_START_X, computeElementBeatDuration } from './geometry';
+import { getElementWidth, STAFF_START_X, computeElementBeatDuration, getTwoNoteTremoloHalvedIds } from './geometry';
 
 export interface PositionedElement {
   element: MusicElement;
@@ -271,12 +271,13 @@ export function computeSynchronizedScoreLayout(
       const musicElems = hasBar ? measure.elements.slice(0, -1) : measure.elements;
       const barElem = hasBar ? measure.elements[measure.elements.length - 1] : null;
 
+      const tremoloHalvedIds = getTwoNoteTremoloHalvedIds(musicElems);
       let curBeat = 0;
       const items: ItemData[] = [];
       for (const el of musicElems) {
         const rBeat = roundBeat(curBeat);
         items.push({ element: el, beat: rBeat, naturalWidth: getElementWidth(el) });
-        curBeat += computeElementBeatDuration(el);
+        curBeat += computeElementBeatDuration(el, tremoloHalvedIds);
       }
       for (const it of items) {
         beatsSet.add(it.beat);

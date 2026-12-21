@@ -599,7 +599,38 @@ export function getElementWidth(element: MusicElement, lyricToken?: string, scal
   return Math.round(baseWidth * scale);
 }
 
-export function computeElementBeatDuration(element: MusicElement): number {
+/**
+ * Identifies note IDs belonging to contiguous two-note tremolo pairs in an element sequence.
+ * In standard music notation, a two-note tremolo (e.g., two quarter notes connected by tremolo beams)
+ * occupies the duration of ONE written note (1 beat total = 0.5 beat per note).
+ */
+export function getTwoNoteTremoloHalvedIds(elements: MusicElement[]): Set<string> {
+  const halved = new Set<string>();
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+    if (el.type === 'note' && el.tremolo?.targetNoteId) {
+      for (let j = i + 1; j < elements.length; j++) {
+        const candidate = elements[j];
+        if (candidate.type === 'note') {
+          if (candidate.id === el.tremolo.targetNoteId) {
+            halved.add(el.id);
+            halved.add(candidate.id);
+          }
+          break;
+        }
+        if (candidate.type === 'rest' || candidate.type === 'bar') {
+          break;
+        }
+      }
+    }
+  }
+  return halved;
+}
+
+export function computeElementBeatDuration(
+  element: MusicElement,
+  tremoloHalvedIds?: Set<string>
+): number {
   if (element.type === 'text') {
     return 0;
   }
@@ -613,6 +644,9 @@ export function computeElementBeatDuration(element: MusicElement): number {
     let totalBeats = baseBeats * dotMultiplier;
     if (element.tuplet && element.tuplet.actual > 0 && element.tuplet.normal > 0) {
       totalBeats *= element.tuplet.normal / element.tuplet.actual;
+    }
+    if (element.type === 'note' && tremoloHalvedIds?.has(element.id)) {
+      totalBeats *= 0.5;
     }
     return totalBeats;
   }
@@ -1018,6 +1052,27 @@ export interface TremoloSpannerGeometry {
   strokeWidth: number;
 }
 
+export function getTwoNoteTremoloStemDirection(
+  sourceNote: NoteElement,
+  targetNote: NoteElement,
+  voice?: 'voice-1' | 'voice-2'
+): 'up' | 'down' {
+  if (voice === 'voice-1') return 'up';
+  if (voice === 'voice-2') return 'down';
+  if (sourceNote.stemDirection === 'up' || sourceNote.stemDirection === 'down') {
+    return sourceNote.stemDirection;
+  }
+  if (targetNote.stemDirection === 'up' || targetNote.stemDirection === 'down') {
+    return targetNote.stemDirection;
+  }
+  const allOffsets = [
+    ...sourceNote.pitches.map((p) => p.diatonicOffset),
+    ...targetNote.pitches.map((p) => p.diatonicOffset),
+  ];
+  const avg = allOffsets.length > 0 ? allOffsets.reduce((a, b) => a + b, 0) / allOffsets.length : 0;
+  return avg >= 0 ? 'down' : 'up';
+}
+
 export function computeTremoloGeometry(
   sourceNote: NoteElement,
   targetNote: NoteElement,
@@ -1044,8 +1099,9 @@ export function computeTremoloGeometry(
   const sIsWhole = sourceNote.duration === 1 || sourceNote.stemDirection === 'none';
   const tIsWhole = targetNote.duration === 1 || targetNote.stemDirection === 'none';
 
-  const sDown = getEffectiveStemDirection(sourceNote, voice) === 'down';
-  const tDown = getEffectiveStemDirection(targetNote, voice) === 'down';
+  const sharedDir = getTwoNoteTremoloStemDirection(sourceNote, targetNote, voice);
+  const sDown = sharedDir === 'down';
+  const tDown = sharedDir === 'down';
 
   const sStemX = sX + (sIsWhole ? 14 : sDown ? 1.5 : 12.5) * scale;
   const tStemX = tX + (tIsWhole ? 0 : tDown ? 1.5 : 12.5) * scale;

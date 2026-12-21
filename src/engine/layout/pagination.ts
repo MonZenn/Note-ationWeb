@@ -5,6 +5,7 @@ import {
   STAFF_HEIGHT,
   MM_TO_PX,
   computeElementBeatDuration,
+  getTwoNoteTremoloHalvedIds,
   computeScoreMeasureNumbers,
   getActiveKeyAndClefAtMeasure,
   resolvePageSetup,
@@ -385,12 +386,13 @@ export function wrapScoreIntoPages(
       const musicElems = hasBar ? measure.elements.slice(0, -1) : measure.elements;
       const barElem = hasBar ? measure.elements[measure.elements.length - 1] : null;
 
+      const tremoloHalvedIds = getTwoNoteTremoloHalvedIds(musicElems);
       let curBeat = 0;
       const items: { element: MusicElement; beat: number; naturalWidth: number }[] = [];
       for (const el of musicElems) {
         const rBeat = roundBeat(curBeat);
         items.push({ element: el, beat: rBeat, naturalWidth: getElementWidth(el, undefined, scale) });
-        curBeat += computeElementBeatDuration(el);
+        curBeat += computeElementBeatDuration(el, tremoloHalvedIds);
       }
       for (const it of items) {
         beatsSet.add(it.beat);

@@ -1,5 +1,5 @@
 import { Score, MusicElement, TimeSignatureElement } from '../../types/score';
-import { computeElementBeatDuration } from './geometry';
+import { computeElementBeatDuration, getTwoNoteTremoloHalvedIds } from './geometry';
 
 export interface MeasureNumberInfo {
   measureIndex: number;
@@ -74,7 +74,8 @@ export function computeScoreMeasureNumbers(score: Score): MeasureNumberInfo[] {
   for (const measures of staffMeasures) {
     const m0 = measures[0];
     if (m0) {
-      const dur = m0.elements.reduce((sum, el) => sum + computeElementBeatDuration(el), 0);
+      const halved = getTwoNoteTremoloHalvedIds(m0.elements);
+      const dur = m0.elements.reduce((sum, el) => sum + computeElementBeatDuration(el, halved), 0);
       if (dur > measure0Duration) {
         measure0Duration = dur;
       }
