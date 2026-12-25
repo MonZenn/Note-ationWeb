@@ -84,12 +84,13 @@ interface Props {
   svgHeightOverride?: number;
   drawMode?: boolean;
   stylusOnly?: boolean;
-  drawTool?: 'ink' | 'lasso' | 'move';
+  drawTool?: 'ink' | 'pan' | 'lasso' | 'move';
   onInkRecognized?: (action: RecognizedInkAction) => void;
   onInkUnrecognized?: () => void;
   onLassoSelect?: (range: { startIndex: number; endIndex: number } | null) => void;
   onMovePitchDrag?: (deltaSteps: number, touchedNoteIndex?: number) => void;
   onMoveHorizontalDrag?: (direction: -1 | 1, touchedElementIndex?: number) => void;
+  onPanScroll?: (dx: number, dy: number) => void;
 }
 
 export const StaffSvg: React.FC<Props> = ({
@@ -138,6 +139,7 @@ export const StaffSvg: React.FC<Props> = ({
   onLassoSelect,
   onMovePitchDrag,
   onMoveHorizontalDrag,
+  onPanScroll,
 }) => {
   const effectiveStaff: Staff = staff
     ? {
@@ -1873,6 +1875,7 @@ export const StaffSvg: React.FC<Props> = ({
           onLassoSelect={onLassoSelect}
           onMovePitchDrag={onMovePitchDrag}
           onMoveHorizontalDrag={onMoveHorizontalDrag}
+          onPanScroll={onPanScroll}
         />
       )}
     </svg>

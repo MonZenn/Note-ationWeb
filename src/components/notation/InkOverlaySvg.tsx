@@ -21,12 +21,13 @@ interface Props {
   clef: ClefType;
   positionedElements: { element: MusicElement; x: number; width: number }[];
   stylusOnly?: boolean;
-  drawTool?: 'ink' | 'lasso' | 'move';
+  drawTool?: 'ink' | 'pan' | 'lasso' | 'move';
   onRecognized: (action: RecognizedInkAction) => void;
   onUnrecognized?: () => void;
   onLassoSelect?: (range: { startIndex: number; endIndex: number } | null) => void;
   onMovePitchDrag?: (deltaSteps: number, touchedNoteIndex?: number) => void;
   onMoveHorizontalDrag?: (direction: -1 | 1, touchedElementIndex?: number) => void;
+  onPanScroll?: (dx: number, dy: number) => void;
 }
 
 function strokeToSvgPath(points: InkPoint[]): string {
@@ -62,6 +63,7 @@ export const InkOverlaySvg: React.FC<Props> = ({
   onLassoSelect,
   onMovePitchDrag,
   onMoveHorizontalDrag,
+  onPanScroll,
 }) => {
   const [strokes, setStrokes] = useState<InkStroke[]>([]);
   const [activeStroke, setActiveStroke] = useState<InkPoint[] | null>(null);
@@ -73,6 +75,9 @@ export const InkOverlaySvg: React.FC<Props> = ({
   const touchPointersRef = useRef<Set<number>>(new Set());
   const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rectRef = useRef<SVGRectElement>(null);
+  const twoFingerPanRef = useRef<{ lastX: number; lastY: number } | null>(null);
+  const onPanScrollRef = useRef(onPanScroll);
+  onPanScrollRef.current = onPanScroll;
   const moveDragRef = useRef<{
     startClientX: number;
     startClientY: number;
@@ -93,24 +98,72 @@ export const InkOverlaySvg: React.FC<Props> = ({
     return () => clearCommitTimer();
   }, []);
 
-  // Block native iPadOS / Safari single-finger scroll & rubber-band bounce on the ink surface
-  // while keeping 2-finger pinch/scroll and Stylus-Only 1-finger panning intact.
+  // Block native iPadOS / Safari single-finger scroll & rubber-band bounce while drawing,
+  // AND translate 2-finger drag gestures directly into smooth container scrolling so iPad PWA
+  // users can always pan horizontally/vertically without leaving Ink mode.
   useEffect(() => {
     const el = rectRef.current;
-    if (!el) return;
-    const handleTouch = (ev: TouchEvent) => {
+    if (!el || drawTool === 'pan') return;
+
+    const getMidpoint = (touches: TouchList) => ({
+      x: (touches[0].clientX + touches[1].clientX) * 0.5,
+      y: (touches[0].clientY + touches[1].clientY) * 0.5,
+    });
+
+    const handleTouchStart = (ev: TouchEvent) => {
+      if (ev.touches.length >= 2) {
+        // Cancel any in-progress single-finger stroke and start 2-finger pan
+        activePointerIdRef.current = null;
+        setActiveStroke(null);
+        setLiveSnap(null);
+        twoFingerPanRef.current = {
+          lastX: getMidpoint(ev.touches).x,
+          lastY: getMidpoint(ev.touches).y,
+        };
+        ev.preventDefault();
+        return;
+      }
       if (stylusOnly) return;
       if (ev.touches.length === 1) {
         ev.preventDefault();
       }
     };
-    el.addEventListener('touchstart', handleTouch, { passive: false });
-    el.addEventListener('touchmove', handleTouch, { passive: false });
-    return () => {
-      el.removeEventListener('touchstart', handleTouch);
-      el.removeEventListener('touchmove', handleTouch);
+
+    const handleTouchMove = (ev: TouchEvent) => {
+      if (ev.touches.length >= 2) {
+        const mid = getMidpoint(ev.touches);
+        if (twoFingerPanRef.current) {
+          const dx = mid.x - twoFingerPanRef.current.lastX;
+          const dy = mid.y - twoFingerPanRef.current.lastY;
+          onPanScrollRef.current?.(-dx, -dy);
+        }
+        twoFingerPanRef.current = { lastX: mid.x, lastY: mid.y };
+        ev.preventDefault();
+        return;
+      }
+      if (stylusOnly) return;
+      if (ev.touches.length === 1) {
+        ev.preventDefault();
+      }
     };
-  }, [stylusOnly]);
+
+    const handleTouchEnd = (ev: TouchEvent) => {
+      if (ev.touches.length < 2) {
+        twoFingerPanRef.current = null;
+      }
+    };
+
+    el.addEventListener('touchstart', handleTouchStart, { passive: false });
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    el.addEventListener('touchend', handleTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', handleTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('touchmove', handleTouchMove);
+      el.removeEventListener('touchend', handleTouchEnd);
+      el.removeEventListener('touchcancel', handleTouchEnd);
+    };
+  }, [stylusOnly, drawTool]);
 
   const getLocalPoint = (e: React.PointerEvent<SVGRectElement>): InkPoint => {
     const rect = rectRef.current?.getBoundingClientRect();
@@ -477,27 +530,29 @@ export const InkOverlaySvg: React.FC<Props> = ({
         />
       )}
 
-      {/* Interactive capture surface */}
-      <rect
-        ref={rectRef}
-        x={0}
-        y={0}
-        width={width}
-        height={height}
-        fill="transparent"
-        style={{
-          touchAction: stylusOnly ? 'pan-x pan-y' : 'none',
-          cursor: drawTool === 'move' ? 'grab' : 'crosshair',
-          WebkitUserSelect: 'none',
-          userSelect: 'none',
-          WebkitTouchCallout: 'none',
-        }}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUpOrCancel}
-        onPointerCancel={handlePointerUpOrCancel}
-        data-testid="ink-capture-surface"
-      />
+      {/* Interactive capture surface (disabled in Pan mode so 1-finger native iPad scrolling works at 60fps) */}
+      {drawTool !== 'pan' && (
+        <rect
+          ref={rectRef}
+          x={0}
+          y={0}
+          width={width}
+          height={height}
+          fill="transparent"
+          style={{
+            touchAction: stylusOnly ? 'pan-x pan-y' : 'none',
+            cursor: drawTool === 'move' ? 'grab' : 'crosshair',
+            WebkitUserSelect: 'none',
+            userSelect: 'none',
+            WebkitTouchCallout: 'none',
+          }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUpOrCancel}
+          onPointerCancel={handlePointerUpOrCancel}
+          data-testid="ink-capture-surface"
+        />
+      )}
     </g>
   );
 };

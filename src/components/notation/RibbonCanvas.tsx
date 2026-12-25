@@ -31,7 +31,7 @@ interface Props {
   staffScale?: number;
   drawMode?: boolean;
   stylusOnly?: boolean;
-  drawTool?: 'ink' | 'lasso' | 'move';
+  drawTool?: 'ink' | 'pan' | 'lasso' | 'move';
   onInkRecognized?: (staffIndex: number, action: RecognizedInkAction) => void;
   onInkUnrecognized?: () => void;
   onLassoSelect?: (staffIndex: number, range: { startIndex: number; endIndex: number } | null) => void;
@@ -72,8 +72,30 @@ export const RibbonCanvas: React.FC<Props> = ({
 }) => {
   const [editingStaffIndex, setEditingStaffIndex] = useState<number | null>(null);
   const [editNameValue, setEditNameValue] = useState<string>('');
+  const [extraCanvasWidth, setExtraCanvasWidth] = useState<number>(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const staffRowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const mousePanRef = useRef<{ startX: number; startY: number; scrollLeft: number; scrollTop: number } | null>(null);
+
+  const handlePanScroll = (dx: number, dy: number) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    container.scrollLeft += dx;
+    container.scrollTop += dy;
+    // Auto-extend trailing blank staff space whenever user scrolls near the right edge
+    if (container.scrollLeft + container.clientWidth >= container.scrollWidth - 260) {
+      setExtraCanvasWidth((w) => w + 600);
+    }
+  };
+
+  const handleQuickScroll = (deltaX: number) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    if (deltaX > 0 && container.scrollLeft + container.clientWidth + deltaX >= container.scrollWidth - 220) {
+      setExtraCanvasWidth((w) => w + 700);
+    }
+    container.scrollBy({ left: deltaX, behavior: 'smooth' });
+  };
 
   const handleStartRename = (idx: number, currentName: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -97,7 +119,10 @@ export const RibbonCanvas: React.FC<Props> = ({
       positions.length > 0 ? positions[positions.length - 1].x + positions[positions.length - 1].width : 0
     )
   );
-  const canvasWidth = Math.max(1600, maxElements * 40 + 400, maxStaffWidth + 200);
+  const baseCanvasWidth = Math.max(1600, maxElements * 40 + 400, maxStaffWidth + 200);
+  const canvasWidth = drawMode
+    ? Math.max(baseCanvasWidth, Math.round(maxStaffWidth * staffScale) + 800) + extraCanvasWidth
+    : baseCanvasWidth;
 
   // Auto-scroll on staff editing (cursor navigation, note entry, selection)
   // Disabled in drawMode so the canvas never jerks or scrolls underneath the user's pen/finger
@@ -195,12 +220,44 @@ export const RibbonCanvas: React.FC<Props> = ({
   }
 
   return (
-    <div
-      ref={scrollContainerRef}
-      data-testid="ribbon-scroll-container"
-      className={`flex-1 overflow-x-auto overflow-y-auto bg-slate-200 p-6 ${drawMode ? 'overscroll-none' : ''}`}
-      style={drawMode ? { overscrollBehavior: 'none', WebkitOverflowScrolling: 'touch' } : undefined}
-    >
+    <div className="relative flex-1 flex flex-col min-h-0">
+      <div
+        ref={scrollContainerRef}
+        data-testid="ribbon-scroll-container"
+        className={`flex-1 overflow-x-auto overflow-y-auto bg-slate-200 p-6 ${drawMode ? 'overscroll-none' : ''} ${
+          drawMode && drawTool === 'pan' ? 'cursor-grab active:cursor-grabbing' : ''
+        }`}
+        style={{
+          ...(drawMode ? { overscrollBehavior: 'none', WebkitOverflowScrolling: 'touch' } : {}),
+          ...(drawMode && drawTool === 'pan' ? { touchAction: 'pan-x pan-y' } : {}),
+        }}
+        onPointerDown={(e) => {
+          if (drawMode && drawTool === 'pan' && e.pointerType === 'mouse') {
+            const c = scrollContainerRef.current;
+            if (!c) return;
+            mousePanRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              scrollLeft: c.scrollLeft,
+              scrollTop: c.scrollTop,
+            };
+          }
+        }}
+        onPointerMove={(e) => {
+          if (mousePanRef.current && scrollContainerRef.current) {
+            const dx = e.clientX - mousePanRef.current.startX;
+            const dy = e.clientY - mousePanRef.current.startY;
+            scrollContainerRef.current.scrollLeft = mousePanRef.current.scrollLeft - dx;
+            scrollContainerRef.current.scrollTop = mousePanRef.current.scrollTop - dy;
+          }
+        }}
+        onPointerUp={() => {
+          mousePanRef.current = null;
+        }}
+        onPointerCancel={() => {
+          mousePanRef.current = null;
+        }}
+      >
       <div className="relative flex items-stretch bg-white shadow-md p-6 rounded-lg min-w-max">
         {/* Playback Playhead Indicator */}
         {playheadX !== null && (
@@ -325,11 +382,52 @@ export const RibbonCanvas: React.FC<Props> = ({
                   onSelectStaff(idx);
                   onMoveHorizontalDrag?.(idx, direction, touchedElementIndex);
                 }}
+                onPanScroll={handlePanScroll}
               />
             </div>
           ))}
         </div>
       </div>
+      </div>
+
+      {/* Floating iPad / Draw-Mode Horizontal Scroll & Extend Controls (zero layout shift) */}
+      {drawMode && (
+        <div
+          className="fixed bottom-4 right-4 z-40 flex items-center gap-1.5 bg-slate-900/90 text-white backdrop-blur-xs px-2 py-1.5 rounded-full shadow-lg border border-slate-700/80 no-print print:hidden"
+          data-testid="ribbon-scroll-controls"
+        >
+          <button
+            type="button"
+            onClick={() => handleQuickScroll(-360)}
+            className="px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-xs font-bold cursor-pointer transition-colors"
+            title="Scroll staff left"
+            data-testid="ribbon-scroll-left-btn"
+          >
+            ◀ Left
+          </button>
+          <button
+            type="button"
+            onClick={() => handleQuickScroll(360)}
+            className="px-2.5 py-1 rounded-full bg-indigo-600 hover:bg-indigo-500 text-xs font-bold cursor-pointer transition-colors"
+            title="Scroll staff right to add more notes & measures"
+            data-testid="ribbon-scroll-right-btn"
+          >
+            Right ▶
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setExtraCanvasWidth((w) => w + 800);
+              setTimeout(() => handleQuickScroll(420), 40);
+            }}
+            className="px-2.5 py-1 rounded-full bg-emerald-600 hover:bg-emerald-500 text-xs font-bold cursor-pointer transition-colors"
+            title="Extend blank staff space to write more measures"
+            data-testid="ribbon-extend-space-btn"
+          >
+            + Space
+          </button>
+        </div>
+      )}
     </div>
   );
 };

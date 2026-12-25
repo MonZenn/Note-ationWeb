@@ -18,6 +18,7 @@ import { TextDialog } from './components/modals/TextDialog';
 import { ExpressionDialog } from './components/modals/ExpressionDialog';
 import { TempoDialog } from './components/modals/TempoDialog';
 import { TupletDialog } from './components/modals/TupletDialog';
+import { InkCalibrationModal } from './components/modals/InkCalibrationModal';
 import { TextCategory, TextElement, TempoElement, KeySignatureElement, BarType, NoteElement } from './types/score';
 import { useKeyboardShortcuts, EntryState } from './hooks/useKeyboardShortcuts';
 import { ScorePlaybackScheduler } from './engine/audio/playback';
@@ -33,8 +34,18 @@ import {
   readSystemClipboardElements,
   writeSharedClipboard,
 } from './engine/persistence/clipboardIo';
-import { RecognizedInkAction } from './engine/ink/musicInkRecognizer';
+import {
+  RecognizedInkAction,
+  actionToCalibrationSymbolId,
+} from './engine/ink/musicInkRecognizer';
 import { loadHomusCnnModel } from './engine/ink/homusCnn';
+import {
+  CALIBRATION_SYMBOLS,
+  addUserInkSample,
+  getTrainedSymbolCounts,
+  hasDismissedCalibration,
+  loadUserInkProfile,
+} from './engine/ink/userInkProfile';
 
 const playbackScheduler = new ScorePlaybackScheduler();
 
@@ -90,15 +101,21 @@ export default function App() {
   const [isLyricToolActive, setIsLyricToolActive] = useState<boolean>(false);
   const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => detectInitialDeviceMode());
   const [drawMode, setDrawMode] = useState<boolean>(() => detectInitialDeviceMode() === 'mobile');
-  const [drawTool, setDrawTool] = useState<'ink' | 'lasso' | 'move'>('ink');
+  const [drawTool, setDrawTool] = useState<'ink' | 'pan' | 'lasso' | 'move'>('ink');
   const [stylusOnly, setStylusOnly] = useState<boolean>(false);
   const [showDrawGuide, setShowDrawGuide] = useState<boolean>(false);
+  const [isCalibrationOpen, setIsCalibrationOpen] = useState<boolean>(false);
+  const [trainedSymbolsCount, setTrainedSymbolsCount] = useState<number>(() => {
+    const counts = getTrainedSymbolCounts(loadUserInkProfile());
+    return CALIBRATION_SYMBOLS.filter((s) => (counts[s.id] ?? 0) > 0).length;
+  });
   const [isInkAiReady, setIsInkAiReady] = useState<boolean>(false);
   const [inkToast, setInkToast] = useState<{
     label: string;
     isError?: boolean;
     staffIndex?: number;
     alternatives?: RecognizedInkAction[];
+    rawStrokes?: import('./engine/ink/musicInkRecognizer').InkStroke[];
   } | null>(null);
   const inkToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
@@ -192,19 +209,36 @@ export default function App() {
     };
   }, [drawMode, deviceMode]);
 
+  // First-time handwriting calibration onboarding when entering Draw Mode on iPad/touch
+  const hasAutoPromptedCalibrationRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (!drawMode || deviceMode !== 'mobile') return;
+    if (hasAutoPromptedCalibrationRef.current) return;
+    hasAutoPromptedCalibrationRef.current = true;
+    const profile = loadUserInkProfile();
+    if (profile.samples.length === 0 && !hasDismissedCalibration()) {
+      setIsCalibrationOpen(true);
+    }
+  }, [drawMode, deviceMode]);
+
   const showInkFeedback = (
     label: string,
     isError = false,
-    meta?: { staffIndex?: number; alternatives?: RecognizedInkAction[] }
+    meta?: {
+      staffIndex?: number;
+      alternatives?: RecognizedInkAction[];
+      rawStrokes?: import('./engine/ink/musicInkRecognizer').InkStroke[];
+    }
   ) => {
     setInkToast({
       label,
       isError,
       staffIndex: meta?.staffIndex,
       alternatives: meta?.alternatives,
+      rawStrokes: meta?.rawStrokes,
     });
     if (inkToastTimerRef.current) clearTimeout(inkToastTimerRef.current);
-    inkToastTimerRef.current = setTimeout(() => setInkToast(null), meta?.alternatives?.length ? 5500 : 3200);
+    inkToastTimerRef.current = setTimeout(() => setInkToast(null), meta?.alternatives?.length ? 5500 : 2800);
   };
 
   const handleToggleDeviceMode = () => {
@@ -241,7 +275,12 @@ export default function App() {
     switch (action.kind) {
       case 'note': {
         const ctx = getStaffContextAt(staff, action.insertIndex);
-        if (action.chordTargetIndex !== undefined) {
+        const allOffsets = [
+          action.diatonicOffset,
+          ...(action.extraDiatonicOffsets ?? []),
+        ].sort((a, b) => a - b);
+
+        if (action.chordTargetIndex !== undefined && allOffsets.length === 1) {
           dispatch({ type: 'SET_CURSOR_INDEX', index: action.chordTargetIndex + 1 });
           dispatch({
             type: 'ADD_CHORD_PITCH',
@@ -260,24 +299,33 @@ export default function App() {
               type: 'note',
               duration: action.duration,
               dots: action.dots ?? 0,
-              pitches: [{ diatonicOffset: action.diatonicOffset, accidental: entryState.accidental }],
+              pitches: allOffsets.map((off) => ({
+                diatonicOffset: off,
+                accidental: entryState.accidental,
+              })),
               stemDirection: 'auto',
               ...(entryState.notehead ? { notehead: entryState.notehead } : {}),
             },
           });
         }
-        playPitchAudition(
-          action.diatonicOffset,
-          ctx.clef,
-          entryState.accidental,
-          ctx.keyAccidentalsCount,
-          ctx.instrument,
-          0.3,
-          1.0,
-          0,
-          entryState.notehead
-        );
-        showInkFeedback(action.label, false, { staffIndex, alternatives: action.alternatives });
+        allOffsets.forEach((off) => {
+          playPitchAudition(
+            off,
+            ctx.clef,
+            entryState.accidental,
+            ctx.keyAccidentalsCount,
+            ctx.instrument,
+            0.3,
+            1.0,
+            0,
+            entryState.notehead
+          );
+        });
+        showInkFeedback(action.label, false, {
+          staffIndex,
+          alternatives: action.alternatives,
+          rawStrokes: action.rawStrokes,
+        });
         break;
       }
       case 'rest': {
@@ -516,6 +564,7 @@ export default function App() {
     isExpressionOpen ||
     isPageSetupOpen ||
     isTupletOpen ||
+    isCalibrationOpen ||
     textModalState.isOpen ||
     tempoModalState.isOpen;
 
@@ -670,7 +719,7 @@ export default function App() {
     (state.cursorIndex > 0 ? activeStaff?.elements[state.cursorIndex - 1] : undefined);
 
   return (
-    <div className="h-screen flex flex-col bg-slate-100 select-none overflow-hidden print:h-auto print:overflow-visible print:bg-white">
+    <div className="h-screen h-[100dvh] flex flex-col bg-slate-100 select-none overflow-hidden print:h-auto print:overflow-visible print:bg-white">
       <input
         type="file"
         ref={fileInputRef}
@@ -713,17 +762,17 @@ export default function App() {
         onChangePlayFromMeasure={setPlayFromMeasure}
       />
 
-      {/* iPad / Stylus Freehand Draw Mode Bar */}
+      {/* iPad / Stylus Freehand Draw Mode Bar (strictly single-row, fixed height -> ZERO screen jump while writing) */}
       {viewMode === 'ribbon' && (drawMode || deviceMode === 'mobile') && (
         <div
-          className="bg-indigo-50/95 border-b border-indigo-200 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs no-print print:hidden relative"
+          className="bg-indigo-50/95 border-b border-indigo-200 px-3 py-1.5 flex items-center justify-between gap-2 text-xs no-print print:hidden relative shrink-0"
           data-testid="draw-mode-bar"
         >
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto no-scrollbar min-w-0">
             <button
               type="button"
               onClick={() => setDrawMode((v) => !v)}
-              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors shrink-0 ${
                 drawMode
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : 'bg-white text-indigo-700 border border-indigo-300 hover:bg-indigo-100'
@@ -733,9 +782,9 @@ export default function App() {
               {drawMode ? '✏️ Draw: ON' : '✏️ Draw: OFF'}
             </button>
 
-            {/* Ink Pen vs Lasso Selecting Pen */}
+            {/* Ink Pen, Pan/Scroll, Lasso & Move */}
             {drawMode && (
-              <div className="flex items-center bg-white border border-indigo-200 rounded-md p-0.5 shadow-2xs">
+              <div className="flex items-center bg-white border border-indigo-200 rounded-md p-0.5 shadow-2xs shrink-0">
                 <button
                   type="button"
                   onClick={() => setDrawTool('ink')}
@@ -750,6 +799,19 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setDrawTool('pan')}
+                  className={`px-2 py-0.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
+                    drawTool === 'pan'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-700 hover:bg-amber-50'
+                  }`}
+                  title="Scroll / pan the staff freely with 1 finger or mouse (2 fingers also scroll anytime)"
+                  data-testid="toggle-pan-tool"
+                >
+                  ✋ Pan / Scroll
+                </button>
+                <button
+                  type="button"
                   onClick={() => setDrawTool('lasso')}
                   className={`px-2 py-0.5 rounded text-xs font-semibold cursor-pointer transition-colors ${
                     drawTool === 'lasso'
@@ -759,7 +821,7 @@ export default function App() {
                   title="Draw a border around notes/elements to select them all at once"
                   data-testid="toggle-lasso-tool"
                 >
-                  ✂️ Lasso Select
+                  ✂️ Lasso
                 </button>
                 <button
                   type="button"
@@ -781,7 +843,7 @@ export default function App() {
               type="button"
               onClick={() => dispatch({ type: 'UNDO' })}
               disabled={state.past.length === 0}
-              className={`px-2.5 py-1 rounded-md font-semibold border transition-colors ${
+              className={`px-2.5 py-1 rounded-md font-semibold border transition-colors shrink-0 ${
                 state.past.length > 0
                   ? 'bg-white text-slate-800 border-indigo-200 hover:bg-indigo-100 cursor-pointer'
                   : 'bg-white/60 text-slate-400 border-slate-200 cursor-not-allowed'
@@ -796,7 +858,7 @@ export default function App() {
               type="button"
               onClick={() => dispatch({ type: 'REDO' })}
               disabled={state.future.length === 0}
-              className={`px-2 py-1 rounded-md font-semibold border transition-colors ${
+              className={`px-2 py-1 rounded-md font-semibold border transition-colors shrink-0 ${
                 state.future.length > 0
                   ? 'bg-white text-slate-800 border-indigo-200 hover:bg-indigo-100 cursor-pointer'
                   : 'bg-white/60 text-slate-400 border-slate-200 cursor-not-allowed'
@@ -810,21 +872,37 @@ export default function App() {
             <button
               type="button"
               onClick={() => setStylusOnly((v) => !v)}
-              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors border ${
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors border shrink-0 ${
                 stylusOnly
                   ? 'bg-slate-900 text-white border-slate-900'
                   : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
               }`}
-              title="When OFF: works with Apple Pencil, any third-party stylus, finger touch, and mouse. When ON: ignores finger touch so you can pan with 1 finger."
+              title="When OFF: works with Apple Pencil, any third-party stylus, finger touch, and mouse (2 fingers scroll). When ON: ignores finger touch so 1 finger scrolls."
               data-testid="toggle-stylus-only"
             >
-              {stylusOnly ? 'Stylus-Only (Palm Reject ON)' : 'All Pens & Touch'}
+              {stylusOnly ? 'Stylus-Only (1-Finger Scroll)' : 'All Pens & Touch'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsCalibrationOpen(true)}
+              className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors border shrink-0 ${
+                trainedSymbolsCount > 0
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                  : 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700'
+              }`}
+              title="Draw sample notes so the recognizer learns your personal handwriting style"
+              data-testid="open-ink-calibration-btn"
+            >
+              {trainedSymbolsCount > 0
+                ? `🎓 Trained (${trainedSymbolsCount}/${CALIBRATION_SYMBOLS.length})`
+                : '🎓 Train Handwriting'}
             </button>
 
             <button
               type="button"
               onClick={() => setShowDrawGuide((v) => !v)}
-              className="px-2.5 py-1 rounded-md font-medium bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer transition-colors"
+              className="px-2.5 py-1 rounded-md font-medium bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer transition-colors shrink-0"
               data-testid="draw-stroke-guide-btn"
             >
               Stroke Guide ▾
@@ -832,86 +910,14 @@ export default function App() {
 
             {isInkAiReady && (
               <span
-                className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold"
-                title="Embedded HOMUS Deep-Learning CNN (95% unseen-writer accuracy, 100% offline)"
+                className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold shrink-0"
+                title="Embedded HOMUS Deep-Learning CNN + Personal Handwriting Calibration (100% offline)"
                 data-testid="ink-ai-ready-badge"
               >
                 AI Ready
               </span>
             )}
-
-            {/* One-tap batch actions whenever elements are lasso-selected */}
-            {state.selectedRange && state.selectedRange.startIndex !== state.selectedRange.endIndex && (
-              <div
-                className="flex items-center gap-1 bg-blue-100/90 border border-blue-300 rounded-md px-2 py-0.5"
-                data-testid="lasso-quick-actions"
-              >
-                <span className="text-[11px] font-bold text-blue-900 mr-1">
-                  {Math.abs(state.selectedRange.endIndex - state.selectedRange.startIndex)} selected:
-                </span>
-                <button type="button" onClick={() => dispatch({ type: 'BATCH_SET_DURATION', duration: 8 })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">8th</button>
-                <button type="button" onClick={() => dispatch({ type: 'BATCH_SET_DURATION', duration: 16 })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">16th</button>
-                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_BEAM' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Beam</button>
-                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_TUPLET', actual: 3, normal: 2 })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">3:2</button>
-                <button type="button" onClick={() => dispatch({ type: 'TOGGLE_SLUR_RANGE' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Slur</button>
-                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_NOTE_EXPRESSION', expression: 'staccato' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Stacc.</button>
-                <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_NOTE_EXPRESSION', expression: 'accent' })} className="px-1.5 py-0.5 rounded bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Accent</button>
-                <button type="button" onClick={() => dispatch({ type: 'BATCH_DELETE' })} className="px-1.5 py-0.5 rounded bg-red-50 hover:bg-red-600 hover:text-white text-red-700 font-semibold border border-red-200 cursor-pointer">Delete</button>
-                <button type="button" onClick={() => dispatch({ type: 'CLEAR_SELECTION' })} className="px-1.5 py-0.5 rounded bg-white/80 hover:bg-slate-200 text-slate-600 font-semibold cursor-pointer">✕</button>
-              </div>
-            )}
           </div>
-
-          {inkToast && (
-            <div
-              className={`flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold shadow-2xs ${
-                inkToast.isError
-                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                  : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-              }`}
-              data-testid="ink-recognition-toast"
-            >
-              <span>{inkToast.isError ? '⚠' : '✓'} {inkToast.label}</span>
-              {!inkToast.isError && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    dispatch({ type: 'UNDO' });
-                    setInkToast(null);
-                  }}
-                  className="px-1.5 py-0.5 rounded bg-white/90 hover:bg-white text-slate-800 border border-slate-300 text-[10px] font-bold cursor-pointer"
-                  data-testid="ink-toast-undo"
-                >
-                  Undo
-                </button>
-              )}
-              {!inkToast.isError &&
-                inkToast.staffIndex !== undefined &&
-                inkToast.alternatives &&
-                inkToast.alternatives.length > 0 && (
-                  <div className="flex items-center gap-1 pl-1 border-l border-emerald-300">
-                    <span className="text-[10px] text-emerald-800 font-medium">Or:</span>
-                    {inkToast.alternatives.slice(0, 2).map((alt, i) => (
-                      <button
-                        key={`alt-${i}-${alt.label}`}
-                        type="button"
-                        onClick={() => {
-                          dispatch({ type: 'UNDO' });
-                          handleInkRecognized(inkToast.staffIndex!, {
-                            ...alt,
-                            alternatives: undefined,
-                          });
-                        }}
-                        className="px-1.5 py-0.5 rounded bg-white hover:bg-indigo-600 hover:text-white text-indigo-800 border border-indigo-200 text-[10px] font-bold cursor-pointer transition-colors"
-                        data-testid={`ink-alt-chip-${i}`}
-                      >
-                        {alt.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-            </div>
-          )}
 
           {showDrawGuide && (
             <div
@@ -933,17 +939,107 @@ export default function App() {
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Half Note:</strong> Oval + stem</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Quarter:</strong> Filled dot + stem</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>8th / 16th:</strong> Add 1 or 2 flags</div>
-                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Chord:</strong> Draw over same beat</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Double / Triple:</strong> 2–3 heads on 1 stem</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Beam:</strong> Line across stem tips</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Barline:</strong> Vertical line |</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Slur / Tie:</strong> Arc over 2+ notes</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Staccato / Dot:</strong> Tap above / right</div>
-                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Tenuto / Accent:</strong> — or &gt; above</div>
+                <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Scroll on iPad:</strong> 2 fingers or ✋ Pan</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>♯ / ♭ / ♮:</strong> Draw left of note</div>
                 <div className="p-1.5 rounded bg-slate-50 border border-slate-100"><strong>Erase / Lyric:</strong> Scribble / tap below</div>
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Floating Lasso Quick-Actions Pill (fixed overlay -> zero layout shift) */}
+      {viewMode === 'ribbon' &&
+        (drawMode || deviceMode === 'mobile') &&
+        state.selectedRange &&
+        state.selectedRange.startIndex !== state.selectedRange.endIndex && (
+          <div
+            className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center gap-1 bg-blue-100/95 backdrop-blur-xs border border-blue-300 rounded-full px-3 py-1.5 shadow-lg text-xs no-print print:hidden max-w-[95vw]"
+            data-testid="lasso-quick-actions"
+          >
+            <span className="text-[11px] font-bold text-blue-900 mr-1">
+              {Math.abs(state.selectedRange.endIndex - state.selectedRange.startIndex)} selected:
+            </span>
+            <button type="button" onClick={() => dispatch({ type: 'BATCH_SET_DURATION', duration: 8 })} className="px-2 py-0.5 rounded-full bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">8th</button>
+            <button type="button" onClick={() => dispatch({ type: 'BATCH_SET_DURATION', duration: 16 })} className="px-2 py-0.5 rounded-full bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">16th</button>
+            <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_BEAM' })} className="px-2 py-0.5 rounded-full bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Beam</button>
+            <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_TUPLET', actual: 3, normal: 2 })} className="px-2 py-0.5 rounded-full bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">3:2</button>
+            <button type="button" onClick={() => dispatch({ type: 'TOGGLE_SLUR_RANGE' })} className="px-2 py-0.5 rounded-full bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Slur</button>
+            <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_NOTE_EXPRESSION', expression: 'staccato' })} className="px-2 py-0.5 rounded-full bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Stacc.</button>
+            <button type="button" onClick={() => dispatch({ type: 'BATCH_TOGGLE_NOTE_EXPRESSION', expression: 'accent' })} className="px-2 py-0.5 rounded-full bg-white hover:bg-blue-600 hover:text-white text-slate-800 font-semibold border border-blue-200 cursor-pointer">Accent</button>
+            <button type="button" onClick={() => dispatch({ type: 'BATCH_DELETE' })} className="px-2 py-0.5 rounded-full bg-red-50 hover:bg-red-600 hover:text-white text-red-700 font-semibold border border-red-200 cursor-pointer">Delete</button>
+            <button type="button" onClick={() => dispatch({ type: 'CLEAR_SELECTION' })} className="px-2 py-0.5 rounded-full bg-white/80 hover:bg-slate-200 text-slate-600 font-semibold cursor-pointer">✕</button>
+          </div>
+        )}
+
+      {/* Floating Ink Recognition Feedback Toast (fixed bottom-left overlay -> ZERO vertical jump when writing!) */}
+      {inkToast && (
+        <div
+          className={`fixed bottom-4 left-4 z-50 flex flex-wrap items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold shadow-lg backdrop-blur-xs max-w-[calc(100vw-240px)] no-print print:hidden ${
+            inkToast.isError
+              ? 'bg-amber-100/95 text-amber-900 border border-amber-300'
+              : 'bg-emerald-100/95 text-emerald-900 border border-emerald-300'
+          }`}
+          data-testid="ink-recognition-toast"
+        >
+          <span>{inkToast.isError ? '⚠' : '✓'} {inkToast.label}</span>
+          {!inkToast.isError && (
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({ type: 'UNDO' });
+                setInkToast(null);
+              }}
+              className="px-2 py-0.5 rounded-full bg-white/90 hover:bg-white text-slate-800 border border-slate-300 text-[10px] font-bold cursor-pointer"
+              data-testid="ink-toast-undo"
+            >
+              Undo
+            </button>
+          )}
+          {!inkToast.isError &&
+            inkToast.staffIndex !== undefined &&
+            inkToast.alternatives &&
+            inkToast.alternatives.length > 0 && (
+              <div className="flex items-center gap-1 pl-1.5 border-l border-emerald-300">
+                <span className="text-[10px] text-emerald-800 font-medium">Or:</span>
+                {inkToast.alternatives.slice(0, 2).map((alt, i) => (
+                  <button
+                    key={`alt-${i}-${alt.label}`}
+                    type="button"
+                    onClick={() => {
+                      // Teach the user's personal handwriting profile from this correction!
+                      const correctedSym = actionToCalibrationSymbolId(alt);
+                      const sampleStrokes = alt.rawStrokes ?? inkToast.rawStrokes;
+                      if (correctedSym && sampleStrokes && sampleStrokes.length > 0) {
+                        const updated = addUserInkSample(
+                          correctedSym,
+                          sampleStrokes,
+                          deviceMode === 'mobile' ? 1.3 : 1.0
+                        );
+                        const counts = getTrainedSymbolCounts(updated);
+                        setTrainedSymbolsCount(
+                          CALIBRATION_SYMBOLS.filter((s) => (counts[s.id] ?? 0) > 0).length
+                        );
+                      }
+                      dispatch({ type: 'UNDO' });
+                      handleInkRecognized(inkToast.staffIndex!, {
+                        ...alt,
+                        alternatives: undefined,
+                      });
+                    }}
+                    className="px-2 py-0.5 rounded-full bg-white hover:bg-indigo-600 hover:text-white text-indigo-800 border border-indigo-200 text-[10px] font-bold cursor-pointer transition-colors"
+                    data-testid={`ink-alt-chip-${i}`}
+                  >
+                    {alt.label}
+                  </button>
+                ))}
+              </div>
+            )}
         </div>
       )}
 
@@ -1532,6 +1628,11 @@ export default function App() {
             : undefined
         }
         onClose={() => setTempoModalState({ isOpen: false })}
+      />
+      <InkCalibrationModal
+        isOpen={isCalibrationOpen}
+        onClose={() => setIsCalibrationOpen(false)}
+        onProfileChanged={(_totalSamples, trainedCount) => setTrainedSymbolsCount(trainedCount)}
       />
     </div>
   );

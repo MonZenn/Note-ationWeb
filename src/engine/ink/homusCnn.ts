@@ -110,6 +110,66 @@ export function rasterizeStrokesToGrid(strokes: InkStroke[], size = 28): Float32
   return grid;
 }
 
+/**
+ * Produces a lightly blurred & L2-normalized raster grid for tolerant
+ * few-shot template matching against a user's personal handwriting samples.
+ */
+export function rasterizeBlurredGrid(strokes: InkStroke[], size = 16): Float32Array {
+  const raw = rasterizeStrokesToGrid(strokes, size);
+  const out = new Float32Array(size * size);
+  let normSq = 0;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let acc = raw[y * size + x] * 4;
+      let w = 4;
+      if (x > 0) {
+        acc += raw[y * size + (x - 1)] * 2;
+        w += 2;
+      }
+      if (x + 1 < size) {
+        acc += raw[y * size + (x + 1)] * 2;
+        w += 2;
+      }
+      if (y > 0) {
+        acc += raw[(y - 1) * size + x] * 2;
+        w += 2;
+      }
+      if (y + 1 < size) {
+        acc += raw[(y + 1) * size + x] * 2;
+        w += 2;
+      }
+      if (x > 0 && y > 0) {
+        acc += raw[(y - 1) * size + (x - 1)];
+        w += 1;
+      }
+      if (x + 1 < size && y > 0) {
+        acc += raw[(y - 1) * size + (x + 1)];
+        w += 1;
+      }
+      if (x > 0 && y + 1 < size) {
+        acc += raw[(y + 1) * size + (x - 1)];
+        w += 1;
+      }
+      if (x + 1 < size && y + 1 < size) {
+        acc += raw[(y + 1) * size + (x + 1)];
+        w += 1;
+      }
+      const val = acc / w;
+      out[y * size + x] = val;
+      normSq += val * val;
+    }
+  }
+
+  const norm = Math.sqrt(normSq);
+  if (norm > 1e-6) {
+    for (let i = 0; i < out.length; i++) {
+      out[i] /= norm;
+    }
+  }
+  return out;
+}
+
 interface DequantizedLayer {
   weights: Float32Array;
   bias: Float32Array;
@@ -276,6 +336,30 @@ export class HomusCnnModel {
   public predict(strokes: InkStroke[], topK = 3): HomusPrediction[] {
     const grid = rasterizeStrokesToGrid(strokes, this.inputSize);
     return this.predictGrid(grid, topK);
+  }
+
+  /**
+   * Extracts the L2-normalized penultimate (fc1) visual feature embedding
+   * for few-shot prototypical matching against a user's calibrated handwriting.
+   */
+  public extractEmbedding(strokes: InkStroke[]): Float32Array {
+    const grid = rasterizeStrokesToGrid(strokes, this.inputSize);
+    const p1 = conv3x3ReluPool2x2(grid, 1, this.inputSize, this.inputSize, this.conv1);
+    const p2 = conv3x3ReluPool2x2(p1.data, p1.outC, p1.outH, p1.outW, this.conv2);
+    const p3 = conv3x3ReluPool2x2(p2.data, p2.outC, p2.outH, p2.outW, this.conv3);
+    const h1 = linearLayer(p3.data, this.fc1, true);
+
+    let normSq = 0;
+    for (let i = 0; i < h1.length; i++) {
+      normSq += h1[i] * h1[i];
+    }
+    const norm = Math.sqrt(normSq);
+    if (norm > 1e-6) {
+      for (let i = 0; i < h1.length; i++) {
+        h1[i] /= norm;
+      }
+    }
+    return h1;
   }
 }
 

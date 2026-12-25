@@ -9,6 +9,11 @@ import {
 import { STAFF_LINE_SPACING, calculatePitchY, getElementVisualCenterX } from '../layout/geometry';
 import { diatonicOffsetToMidi } from '../../utils/pitchUtils';
 import { getLoadedHomusCnnModel, HomusClassName } from './homusCnn';
+import {
+  CalibrationSymbolId,
+  classifyWithUserProfile,
+  loadUserInkProfile,
+} from './userInkProfile';
 
 export interface InkPoint {
   x: number;
@@ -39,6 +44,7 @@ export type RecognizedInkAction = (
       duration: DurationValue;
       dots?: number;
       diatonicOffset: number;
+      extraDiatonicOffsets?: number[];
       insertIndex: number;
       chordTargetIndex?: number;
       label: string;
@@ -118,7 +124,47 @@ export type RecognizedInkAction = (
 ) & {
   aiConfidence?: number;
   alternatives?: RecognizedInkAction[];
+  rawStrokes?: InkStroke[];
 };
+
+export function actionToCalibrationSymbolId(action: RecognizedInkAction): CalibrationSymbolId | null {
+  switch (action.kind) {
+    case 'note': {
+      const pitchCount = 1 + (action.extraDiatonicOffsets?.length ?? 0);
+      if (pitchCount >= 3) return 'chord-triple';
+      if (pitchCount === 2) return 'chord-double';
+      switch (action.duration) {
+        case 1:
+          return 'whole-note';
+        case 2:
+          return 'half-note';
+        case 4:
+          return 'quarter-note';
+        case 8:
+          return 'eighth-note';
+        case 16:
+          return 'sixteenth-note';
+        default:
+          return null;
+      }
+    }
+    case 'rest':
+      if (action.duration === 4) return 'quarter-rest';
+      if (action.duration === 8) return 'eighth-rest';
+      return null;
+    case 'barline':
+      return 'barline';
+    case 'accidental':
+      if (action.accidental === 'sharp' || action.accidental === 'flat' || action.accidental === 'natural') {
+        return action.accidental;
+      }
+      return null;
+    case 'beam':
+      return action.forceDuration === 16 ? 'beamed-sixteenth' : 'beamed-eighth';
+    default:
+      return null;
+  }
+}
 
 interface StrokeMetrics {
   minX: number;
@@ -905,6 +951,329 @@ const STEMMED_NOTE_LABELS = new Set<HomusClassName>([
   'Sixteenth-Note',
 ]);
 
+const PERSONAL_SINGLE_SYMBOLS: CalibrationSymbolId[] = [
+  'whole-note',
+  'half-note',
+  'quarter-note',
+  'eighth-note',
+  'sixteenth-note',
+  'chord-double',
+  'chord-triple',
+  'quarter-rest',
+  'eighth-rest',
+  'barline',
+  'sharp',
+  'flat',
+  'natural',
+];
+
+function extractChordHeadOffsets(
+  _strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  expectedCount: number,
+  centerY: number,
+  scale: number
+): { x: number; offsets: number[]; filled: boolean } {
+  const stemIdx = metrics.reduce((best, m, idx) => (m.height > metrics[best].height ? idx : best), 0);
+  const stem = metrics[stemIdx];
+
+  const compactHeads: StrokeMetrics[] = [];
+  for (let i = 0; i < metrics.length; i++) {
+    if (metrics.length > expectedCount && i === stemIdx && stem.height >= 15 * scale) continue;
+    const m = metrics[i];
+    if (isCompactNotehead(m, scale)) {
+      compactHeads.push(m);
+    }
+  }
+
+  // Deduplicate heads that sit at almost the same Y (e.g., filled scribble in 2 strokes)
+  compactHeads.sort((a, b) => b.cy - a.cy); // bottom to top (low pitch to high pitch)
+  const distinct: StrokeMetrics[] = [];
+  for (const h of compactHeads) {
+    if (distinct.every((prev) => Math.abs(prev.cy - h.cy) >= 4.5 * scale)) {
+      distinct.push(h);
+    }
+  }
+
+  if (distinct.length >= 2) {
+    const offsets = distinct
+      .slice(0, Math.max(2, expectedCount))
+      .map((h) => yToDiatonicOffset(h.cy, centerY, scale));
+    const uniqueOffsets = Array.from(new Set(offsets)).sort((a, b) => a - b);
+    const avgX = distinct.reduce((s, h) => s + h.cx, 0) / distinct.length;
+    const filled = distinct.some((h) => isFilledNotehead(h, scale));
+    if (uniqueOffsets.length >= 2) {
+      return { x: avgX, offsets: uniqueOffsets, filled };
+    }
+  }
+
+  // Fallback for single-stroke or merged chord drawing: sample evenly across the head zone
+  const allMinY = Math.min(...metrics.map((m) => m.minY));
+  const allMaxY = Math.max(...metrics.map((m) => m.maxY));
+  const avgX =
+    (Math.min(...metrics.map((m) => m.minX)) + Math.max(...metrics.map((m) => m.maxX))) * 0.5;
+  const baseOffset = yToDiatonicOffset(allMaxY - 4 * scale, centerY, scale);
+  const topOffset = yToDiatonicOffset(allMinY + 4 * scale, centerY, scale);
+  const span = Math.max(2, Math.min(8, topOffset - baseOffset));
+  const offsets: number[] = [];
+  for (let i = 0; i < expectedCount; i++) {
+    const t = expectedCount === 1 ? 0 : i / (expectedCount - 1);
+    offsets.push(Math.round(baseOffset + span * t));
+  }
+  const uniqueOffsets = Array.from(new Set(offsets)).sort((a, b) => a - b);
+  return { x: avgX, offsets: uniqueOffsets.length >= 2 ? uniqueOffsets : [baseOffset, baseOffset + 2], filled: true };
+}
+
+function isChordNoteheadCandidate(m: StrokeMetrics, scale: number): boolean {
+  // Exclude thin horizontal dashes (ledger lines, rest bars) and wide open flag flicks
+  if (m.height <= 6.5 * scale && m.width >= Math.max(1, m.height) * 1.85) return false;
+  if (m.height < 4.5 * scale || m.width < 4.5 * scale) return false;
+  if (m.width > 20 * scale || m.height > 16 * scale) return false;
+  // Open straight line segments (like 16th-rest flags) have high startEndDist / pathLength and low reversals
+  if (m.startEndDist >= m.pathLength * 0.78 && m.xReversals === 0 && m.yReversals === 0) return false;
+  return true;
+}
+
+/**
+ * Recognizes a vertically stacked double or triple note (dyad / triad chord) drawn in one batch:
+ * either 1 stem + 2..3 vertically stacked compact noteheads, OR 2..3 vertically stacked hollow whole-note ovals.
+ */
+function recognizeStackedChord(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  ctx: InkStaffContext
+): RecognizedInkAction | null {
+  const { centerY, scale, clef, positionedElements } = ctx;
+  if (strokes.length < 2 || strokes.length > 6) return null;
+
+  // Strip drawn ledger lines first so ledger dashes above/below the staff are never mistaken for noteheads
+  const { noteStrokes: cleanStrokes, noteMetrics: cleanMetrics } = extractDrawnLedgerLines(
+    strokes,
+    metrics,
+    centerY,
+    scale
+  );
+  if (cleanStrokes.length < 2) return null;
+
+  const verticalIndices = cleanMetrics
+    .map((m, idx) => ({ m, idx }))
+    .filter(({ m }) => isVerticalStroke(m, scale));
+
+  // Case A: Exactly 1 vertical stem + 2 or 3 compact noteheads stacked vertically along it
+  if (verticalIndices.length === 1 && cleanStrokes.length >= 3) {
+    const stem = verticalIndices[0].m;
+    const stemIdx = verticalIndices[0].idx;
+    const heads: StrokeMetrics[] = [];
+    const flagCandidates: StrokeMetrics[] = [];
+
+    for (let i = 0; i < cleanMetrics.length; i++) {
+      if (i === stemIdx) continue;
+      const m = cleanMetrics[i];
+      const isRightFlagFlick =
+        m.width >= 6 * scale &&
+        m.height >= 4 * scale &&
+        m.startEndDist >= m.pathLength * 0.85 &&
+        m.last.x > m.first.x &&
+        m.cx > stem.cx + 2 * scale &&
+        Math.abs(m.cy - stem.minY) <= 14 * scale;
+      if (isRightFlagFlick) {
+        flagCandidates.push(m);
+        continue;
+      }
+      if (isChordNoteheadCandidate(m, scale) && Math.abs(m.cx - stem.cx) <= 22 * scale) {
+        heads.push(m);
+      }
+    }
+
+    // Deduplicate vertically overlapping strokes
+    heads.sort((a, b) => b.cy - a.cy);
+    const distinctHeads: StrokeMetrics[] = [];
+    for (const h of heads) {
+      if (distinctHeads.every((prev) => Math.abs(prev.cy - h.cy) >= 4.5 * scale)) {
+        distinctHeads.push(h);
+      }
+    }
+
+    if (distinctHeads.length >= 2 && distinctHeads.length <= 4) {
+      const offsets = Array.from(
+        new Set(distinctHeads.map((h) => yToDiatonicOffset(h.cy, centerY, scale)))
+      ).sort((a, b) => a - b);
+
+      if (offsets.length >= 2) {
+        const filled = distinctHeads.some((h) => isFilledNotehead(h, scale));
+        const duration: DurationValue =
+          flagCandidates.length >= 2 ? 16 : flagCandidates.length === 1 ? 8 : filled ? 4 : 2;
+        const avgX = distinctHeads.reduce((s, h) => s + h.cx, 0) / distinctHeads.length;
+        const pitchNames = offsets.map((o) => diatonicOffsetToPitchLabel(o, clef)).join('+');
+        const chordWord = offsets.length === 2 ? 'Double Note' : offsets.length === 3 ? 'Triple Note' : `${offsets.length}-Note Chord`;
+        return {
+          kind: 'note',
+          duration,
+          diatonicOffset: offsets[0],
+          extraDiatonicOffsets: offsets.slice(1),
+          insertIndex: findInsertIndex(avgX, positionedElements),
+          label: `${chordWord} (${durationLabel(duration)}) ${pitchNames}`,
+          rawStrokes: strokes,
+        };
+      }
+    }
+  }
+
+  // Case B: 2 or 3 vertically stacked compact hollow ovals with NO stem -> Whole-Note Chord
+  if (verticalIndices.length === 0 && cleanStrokes.length >= 2 && cleanStrokes.length <= 3) {
+    const allCompactHollow = cleanMetrics.every(
+      (m) =>
+        isChordNoteheadCandidate(m, scale) &&
+        !isFilledNotehead(m, scale) &&
+        m.width >= 6 * scale &&
+        m.height >= 5 * scale
+    );
+    if (allCompactHollow) {
+      const avgX = cleanMetrics.reduce((s, m) => s + m.cx, 0) / cleanMetrics.length;
+      const alignedX = cleanMetrics.every((m) => Math.abs(m.cx - avgX) <= 14 * scale);
+      const sorted = [...cleanMetrics].sort((a, b) => b.cy - a.cy);
+      let wellSeparatedY = true;
+      for (let i = 1; i < sorted.length; i++) {
+        if (Math.abs(sorted[i - 1].cy - sorted[i].cy) < 5 * scale) {
+          wellSeparatedY = false;
+        }
+      }
+      if (alignedX && wellSeparatedY) {
+        const offsets = Array.from(
+          new Set(sorted.map((h) => yToDiatonicOffset(h.cy, centerY, scale)))
+        ).sort((a, b) => a - b);
+        if (offsets.length >= 2) {
+          const pitchNames = offsets.map((o) => diatonicOffsetToPitchLabel(o, clef)).join('+');
+          return {
+            kind: 'note',
+            duration: 1,
+            diatonicOffset: offsets[0],
+            extraDiatonicOffsets: offsets.slice(1),
+            insertIndex: findInsertIndex(avgX, positionedElements),
+            label: `${offsets.length === 2 ? 'Double' : 'Triple'} Whole Note ${pitchNames}`,
+            rawStrokes: strokes,
+          };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+function mapPersonalSymbolToAction(
+  symbolId: CalibrationSymbolId,
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  ctx: InkStaffContext,
+  ledgerInfo?: { ledgerLines: StrokeMetrics[]; side: 'above' | 'below' | null },
+  dotCount: number = 0
+): RecognizedInkAction | null {
+  const { centerY, scale, clef, positionedElements } = ctx;
+  const dotPrefix = dotCount >= 2 ? 'Double-Dotted ' : dotCount === 1 ? 'Dotted ' : '';
+
+  switch (symbolId) {
+    case 'whole-note':
+      return mapHomusLabelToAction('Whole-Note', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'half-note':
+      return mapHomusLabelToAction('Half-Note', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'quarter-note':
+      return mapHomusLabelToAction('Quarter-Note', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'eighth-note':
+      return mapHomusLabelToAction('Eighth-Note', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'sixteenth-note':
+      return mapHomusLabelToAction('Sixteenth-Note', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'chord-double':
+    case 'chord-triple': {
+      const expected = symbolId === 'chord-triple' ? 3 : 2;
+      const extracted = extractChordHeadOffsets(strokes, metrics, expected, centerY, scale);
+      const duration: DurationValue = extracted.filled ? 4 : 2;
+      const pitchNames = extracted.offsets.map((o) => diatonicOffsetToPitchLabel(o, clef)).join('+');
+      return {
+        kind: 'note',
+        duration,
+        ...(dotCount > 0 ? { dots: dotCount } : {}),
+        diatonicOffset: extracted.offsets[0],
+        extraDiatonicOffsets: extracted.offsets.slice(1),
+        insertIndex: findInsertIndex(extracted.x, positionedElements),
+        label: `${dotPrefix}${expected === 3 ? 'Triple' : 'Double'} Note ${pitchNames}`,
+      };
+    }
+    case 'quarter-rest':
+      return mapHomusLabelToAction('Quarter-Rest', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'eighth-rest':
+      return mapHomusLabelToAction('Eighth-Rest', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'barline':
+      return mapHomusLabelToAction('Barline', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'sharp':
+      return mapHomusLabelToAction('Sharp', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'flat':
+      return mapHomusLabelToAction('Flat', strokes, metrics, ctx, ledgerInfo, dotCount);
+    case 'natural':
+      return mapHomusLabelToAction('Natural', strokes, metrics, ctx, ledgerInfo, dotCount);
+    default:
+      return null;
+  }
+}
+
+function classifyWithPersonalProfile(
+  strokes: InkStroke[],
+  metrics: StrokeMetrics[],
+  ctx: InkStaffContext
+): RecognizedInkAction | null {
+  const profile = loadUserInkProfile();
+  if (profile.samples.length === 0) return null;
+
+  const {
+    noteStrokes: afterLedgers,
+    noteMetrics: afterLedgerMetrics,
+    ledgerLines,
+    side,
+  } = extractDrawnLedgerLines(strokes, metrics, ctx.centerY, ctx.scale);
+  const {
+    bodyStrokes: noteStrokes,
+    bodyMetrics: noteMetrics,
+    dotCount,
+  } = extractDrawnAugmentationDots(afterLedgers, afterLedgerMetrics, ctx.scale);
+  const ledgerInfo = side && ledgerLines.length > 0 ? { ledgerLines, side } : undefined;
+
+  const preds = classifyWithUserProfile(noteStrokes, ctx.scale, PERSONAL_SINGLE_SYMBOLS, 3);
+  if (preds.length === 0 || preds[0].similarity < 0.72) return null;
+
+  const primary = mapPersonalSymbolToAction(
+    preds[0].symbolId,
+    noteStrokes,
+    noteMetrics,
+    ctx,
+    ledgerInfo,
+    dotCount
+  );
+  if (!primary) return null;
+
+  const alternatives: RecognizedInkAction[] = [];
+  for (let i = 1; i < preds.length && alternatives.length < 2; i++) {
+    if (preds[i].similarity < 0.55) continue;
+    const alt = mapPersonalSymbolToAction(
+      preds[i].symbolId,
+      noteStrokes,
+      noteMetrics,
+      ctx,
+      ledgerInfo,
+      dotCount
+    );
+    if (alt && alt.label !== primary.label) {
+      alternatives.push({ ...alt, aiConfidence: preds[i].confidence, rawStrokes: noteStrokes });
+    }
+  }
+
+  return {
+    ...primary,
+    aiConfidence: preds[0].confidence,
+    rawStrokes: noteStrokes,
+    ...(alternatives.length > 0 ? { alternatives } : {}),
+  };
+}
+
 function classifyWithHomusCnn(
   strokes: InkStroke[],
   metrics: StrokeMetrics[],
@@ -1295,10 +1664,16 @@ export function recognizeMusicInk(
       }
     }
 
+    // 1-PERSONAL. User-calibrated handwriting profile (highest priority when calibrated)
+    const personalSingle = classifyWithPersonalProfile(validStrokes, metrics, ctx);
+    if (personalSingle) {
+      return personalSingle;
+    }
+
     // 1-AI. Embedded HOMUS Deep-Learning CNN (classifies any single-stroke note, rest, barline, accidental)
     const aiSingle = classifyWithHomusCnn(validStrokes, metrics, ctx);
     if (aiSingle) {
-      return aiSingle;
+      return { ...aiSingle, rawStrokes: validStrokes };
     }
 
     // 1G. Quarter Rest (fallback heuristic when CNN is not loaded)
@@ -1523,10 +1898,22 @@ export function recognizeMusicInk(
     }
   }
 
+  // 2A1. Stacked Double/Triple Note (Chord on 1 stem or stacked whole-note ovals)
+  const stackedChord = recognizeStackedChord(validStrokes, metrics, ctx);
+  if (stackedChord) {
+    return stackedChord;
+  }
+
+  // 2-PERSONAL. User-calibrated handwriting profile (highest priority when calibrated)
+  const personalMulti = classifyWithPersonalProfile(validStrokes, metrics, ctx);
+  if (personalMulti) {
+    return personalMulti;
+  }
+
   // 2-AI. Embedded HOMUS Deep-Learning CNN (classifies any multi-stroke note, rest, sharp, flat, natural)
   const aiMulti = classifyWithHomusCnn(validStrokes, metrics, ctx);
   if (aiMulti) {
-    return aiMulti;
+    return { ...aiMulti, rawStrokes: validStrokes };
   }
 
   // 2-Dot Fallback (when CNN is not loaded): strip drawn augmentation dot(s) to the right of a note/rest
@@ -1933,6 +2320,66 @@ export function recognizeMusicInkBatch(
   const beamedGroup = recognizeBeamedGroupInBatch(validStrokes, metrics, ctx);
   if (beamedGroup) {
     return beamedGroup;
+  }
+
+  // 2B. Stacked Double/Triple Note Chord drawn as a single multi-stroke batch
+  const wholeBatchChord = recognizeStackedChord(validStrokes, metrics, ctx);
+  if (wholeBatchChord) {
+    return [wholeBatchChord];
+  }
+
+  // 2C. Personal profile check for custom beamed-8th / beamed-16th shorthand (e.g. fast 2-stroke beamed notes)
+  const personalBeamedPreds = classifyWithUserProfile(
+    validStrokes,
+    scale,
+    ['beamed-eighth', 'beamed-sixteenth'],
+    1
+  );
+  if (
+    personalBeamedPreds.length > 0 &&
+    personalBeamedPreds[0].similarity >= 0.80 &&
+    validStrokes.length >= 2
+  ) {
+    const beamDuration: DurationValue =
+      personalBeamedPreds[0].symbolId === 'beamed-sixteenth' ? 16 : 8;
+    const overallMinX = Math.min(...metrics.map((m) => m.minX));
+    const overallMaxX = Math.max(...metrics.map((m) => m.maxX));
+    if (overallMaxX - overallMinX >= 18 * scale) {
+      const midX = (overallMinX + overallMaxX) * 0.5;
+      const allPts = validStrokes.flatMap((s) => s.points);
+      const leftPts = allPts.filter((p) => p.x <= midX);
+      const rightPts = allPts.filter((p) => p.x > midX);
+      if (leftPts.length > 0 && rightPts.length > 0) {
+        const leftY = leftPts.reduce((s, p) => s + p.y, 0) / leftPts.length;
+        const rightY = rightPts.reduce((s, p) => s + p.y, 0) / rightPts.length;
+        const leftOff = yToDiatonicOffset(leftY, ctx.centerY, scale);
+        const rightOff = yToDiatonicOffset(rightY, ctx.centerY, scale);
+        const firstIdx = findInsertIndex(overallMinX, ctx.positionedElements);
+        return [
+          {
+            kind: 'note',
+            duration: beamDuration,
+            diatonicOffset: leftOff,
+            insertIndex: firstIdx,
+            label: `${durationLabel(beamDuration)} ${diatonicOffsetToPitchLabel(leftOff, ctx.clef)}`,
+          },
+          {
+            kind: 'note',
+            duration: beamDuration,
+            diatonicOffset: rightOff,
+            insertIndex: firstIdx,
+            label: `${durationLabel(beamDuration)} ${diatonicOffsetToPitchLabel(rightOff, ctx.clef)}`,
+          },
+          {
+            kind: 'beam',
+            startIndex: firstIdx,
+            endIndex: firstIdx + 1,
+            forceDuration: beamDuration,
+            label: `Beamed 2 ${beamDuration === 16 ? '16th' : '8th'} Notes`,
+          },
+        ];
+      }
+    }
   }
 
   // 3. Sort strokes left-to-right by minX and cluster horizontally overlapping/adjacent strokes
