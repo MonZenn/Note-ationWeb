@@ -232,14 +232,20 @@ export function computeScoreHeaderHeight(
     },
   }[compactness];
 
+  // Match PaginatedCanvas headerTextScale so shrinking Notes also reclaims vertical space on Page 1
+  const headerTextScale =
+    ps.staffScale < 0.85
+      ? Math.max(0.65, 0.58 + (ps.staffScale / 0.85) * 0.42)
+      : 1.0;
+
   // 1. Title height
-  const titlePt = fonts.title.sizePt || 24;
+  const titlePt = (fonts.title.sizePt || 24) * headerTextScale;
   const titleHeight = titlePt * ptToPx * config.titleLineHeight;
 
   // 2. Subtitle height (if present)
   let subtitleHeight = 0;
   if (info.subtitle && info.subtitle.trim().length > 0) {
-    const subtitlePt = fonts.subtitle.sizePt || 14;
+    const subtitlePt = (fonts.subtitle.sizePt || 14) * headerTextScale;
     subtitleHeight = config.titleSubtitleGap + subtitlePt * ptToPx * config.subtitleLineHeight;
   }
 
@@ -252,7 +258,7 @@ export function computeScoreHeaderHeight(
   if (hasMeta) {
     const composerPt = fonts.composer.sizePt || 12;
     const lyricistPt = fonts.lyricist.sizePt || 11;
-    const maxMetaPt = Math.max(composerPt, lyricistPt, 11);
+    const maxMetaPt = Math.max(composerPt, lyricistPt, 11) * headerTextScale;
     // Left has at most 2 lines (words, tempo)
     // Right has composer, arranger, dateText (up to 3 lines)
     const rightLines = (info.composer ? 1 : 0) + (info.arranger ? 1 : 0) + (info.dateText ? 1 : 0);
@@ -268,9 +274,10 @@ export function computeScoreHeaderHeight(
 
   const totalRaw = titleHeight + subtitleHeight + metaHeight + config.bottomPadding + borderLine + userSpacing;
 
-  // Bound to density min/max (adjusted by difference between userSpacing and defaultSpacing)
+  // Bound to density min/max (scaled down when staffScale < 0.85 or user shrinks header font)
   const spacingDelta = userSpacing - config.defaultSpacing;
-  const effectiveMin = Math.max(50, config.minHeight + spacingDelta);
+  const fontScaleRatio = Math.min(1.0, (fonts.title.sizePt || 24) / 24) * headerTextScale;
+  const effectiveMin = Math.max(44, Math.round(config.minHeight * fontScaleRatio) + spacingDelta);
   const effectiveMax = Math.max(effectiveMin, config.maxHeight + spacingDelta);
 
   return Math.round(Math.max(effectiveMin, Math.min(effectiveMax, totalRaw)));

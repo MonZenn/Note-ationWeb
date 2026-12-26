@@ -863,18 +863,24 @@ export function wrapScoreIntoPages(
     };
   });
 
-  // Determine system capacity per page dynamically with strict header & footer containment
+  // Determine system capacity per page accurately so pages fill cleanly down to the footer
+  // without wasting vertical void before the footer when the user resizes notes/margins/spacing.
   const staffSvgHeight = Math.round(STAFF_HEIGHT * scale) * 2;
 
   const pageHeight = pageDims.heightPx;
   const marginVerticalPx = (pageSetup.margins.topMm + pageSetup.margins.bottomMm) * MM_TO_PX;
-  const headerHeight = computeScoreHeaderHeight(score.info, pageSetup, score.info?.fonts);
-  const footerHeight = 56;
-  const safetyBuffer = 24;
+  const headerHeight = computeScoreHeaderHeight(
+    score.info,
+    { ...pageSetup, staffScale: scale },
+    score.info?.fonts
+  );
+  // Actual DOM footer (.page-footer: mt-1 + border-t + pt-1.5 + 10px line) is ~26px tall
+  const footerHeight = 28;
+  const safetyBuffer = 6;
   const page1AvailHeight = Math.max(120, pageHeight - marginVerticalPx - headerHeight - footerHeight - safetyBuffer);
   const otherPageAvailHeight = Math.max(120, pageHeight - marginVerticalPx - footerHeight - safetyBuffer);
 
-  const getSystemHeight = (sys: (typeof allSystems)[0], isFirstOnPage: boolean) => {
+  const getSystemHeight = (sys: (typeof allSystems)[0]) => {
     const count = Math.max(1, sys.staves.length);
     let totalH = 0;
     for (const sObj of sys.staves) {
@@ -884,13 +890,12 @@ export function wrapScoreIntoPages(
         : 0;
       const hasLegacyLyrics = Boolean(fullStaff?.lyrics && fullStaff.lyrics.some((l) => l.trim().length > 0));
       const verseCount = activeVerses > 0 ? activeVerses : hasLegacyLyrics ? 1 : 0;
-      // Match PaginatedCanvas renderedHeight including downward stem clearance + lyric baseline + bottom padding
-      const lyricExtra = verseCount > 0 ? Math.max(34, (34 + (verseCount - 1) * 18) * scale) : 0;
+      // Match PaginatedCanvas renderedHeight exactly (centerY*2 + lyric extension beyond centerY*2)
+      const lyricExtra = verseCount > 0 ? Math.round((22 + (verseCount - 1) * 16) * scale) : 0;
       totalH += staffSvgHeight + lyricExtra;
     }
-    // Account for top clearance (measure number badge / chord / staff label / tempo)
-    const systemTopOverhead = isFirstOnPage ? 20 : 18;
-    return totalH + (count - 1) * staffSpacing + systemTopOverhead;
+    // Measure numbers and staff labels are position: absolute in PaginatedCanvas (0px flex flow height)
+    return totalH + (count - 1) * staffSpacing;
   };
 
   const pages: PageSystem[] = [];
@@ -901,7 +906,7 @@ export function wrapScoreIntoPages(
   for (let i = 0; i < allSystems.length; i++) {
     const sys = allSystems[i];
     const isFirstOnPage = currentPageSystems.length === 0;
-    const sysHeight = getSystemHeight(sys, isFirstOnPage);
+    const sysHeight = getSystemHeight(sys);
     const maxPageHeight = isFirstPage ? page1AvailHeight : otherPageAvailHeight;
 
     const addedHeight = isFirstOnPage ? sysHeight : (systemSpacing + sysHeight);
@@ -911,7 +916,7 @@ export function wrapScoreIntoPages(
     if (currentPageSystems.length > 0 && (wouldExceed || hitExplicitCap)) {
       pages.push({ systems: currentPageSystems });
       currentPageSystems = [sys];
-      currentAccumulatedHeight = getSystemHeight(sys, true);
+      currentAccumulatedHeight = sysHeight;
       isFirstPage = false;
     } else {
       currentPageSystems.push(sys);
