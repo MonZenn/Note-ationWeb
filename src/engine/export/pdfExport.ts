@@ -5,6 +5,9 @@
  * and opens the native iPad Share Sheet (for AirPrint / Save to Files) or downloads `.pdf`.
  */
 
+import { sanitizeFilename, shareOrDownloadBlob } from './download';
+import { renderSheetPageToCanvas } from './svgSnapshot';
+
 function base64ToUint8Array(base64: string): Uint8Array {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
@@ -89,130 +92,11 @@ export function buildPdfFromJpegPages(
   return out;
 }
 
-function loadSvgAsImage(svgEl: SVGSVGElement, width: number, height: number): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const clone = svgEl.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    if (!clone.getAttribute('width')) clone.setAttribute('width', String(width));
-    if (!clone.getAttribute('height')) clone.setAttribute('height', String(height));
-
-    // Inline computed fills/strokes for Tailwind SVG classes (e.g. fill-slate-800) so standalone SVG renders identically
-    const origNodes = svgEl.querySelectorAll('text, path, line, rect, circle, ellipse, polygon');
-    const cloneNodes = clone.querySelectorAll('text, path, line, rect, circle, ellipse, polygon');
-    for (let i = 0; i < origNodes.length && i < cloneNodes.length; i++) {
-      const cs = window.getComputedStyle(origNodes[i]);
-      const target = cloneNodes[i] as SVGElement;
-      if (cs.fill && cs.fill !== 'none' && !target.getAttribute('fill')) {
-        target.setAttribute('fill', cs.fill);
-      }
-      if (cs.stroke && cs.stroke !== 'none' && !target.getAttribute('stroke')) {
-        target.setAttribute('stroke', cs.stroke);
-      }
-      if (origNodes[i].tagName.toLowerCase() === 'text') {
-        if (!target.getAttribute('font-family') && cs.fontFamily) target.setAttribute('font-family', cs.fontFamily);
-        if (!target.getAttribute('font-size') && cs.fontSize) target.setAttribute('font-size', cs.fontSize);
-        if (!target.getAttribute('font-weight') && cs.fontWeight) target.setAttribute('font-weight', cs.fontWeight);
-        if (!target.getAttribute('font-style') && cs.fontStyle) target.setAttribute('font-style', cs.fontStyle);
-      }
-    }
-
-    const xml = new XMLSerializer().serializeToString(clone);
-    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(img);
-    };
-    img.onerror = (err) => {
-      URL.revokeObjectURL(url);
-      reject(err);
-    };
-    img.src = url;
-  });
-}
-
 async function renderSheetPageToJpeg(
   pageEl: HTMLElement,
   dpiScale: number = 2
 ): Promise<{ jpegBytes: Uint8Array; widthPx: number; heightPx: number; widthPt: number; heightPt: number }> {
-  const pageRect = pageEl.getBoundingClientRect();
-  const w = Math.max(1, Math.round(pageRect.width));
-  const h = Math.max(1, Math.round(pageRect.height));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = w * dpiScale;
-  canvas.height = h * dpiScale;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
-
-  ctx.scale(dpiScale, dpiScale);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-
-  // 1. Draw border lines of header / footer containers (excluding .no-print drag guides)
-  const borderedEls = pageEl.querySelectorAll('div');
-  borderedEls.forEach((el) => {
-    if (el.closest('.no-print')) return;
-    const cs = window.getComputedStyle(el);
-    const r = el.getBoundingClientRect();
-    const x = r.left - pageRect.left;
-    const y = r.top - pageRect.top;
-    if (parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomStyle !== 'none') {
-      ctx.strokeStyle = cs.borderBottomColor || '#cbd5e1';
-      ctx.lineWidth = parseFloat(cs.borderBottomWidth);
-      ctx.beginPath();
-      ctx.moveTo(x, y + r.height);
-      ctx.lineTo(x + r.width, y + r.height);
-      ctx.stroke();
-    }
-    if (parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none') {
-      ctx.strokeStyle = cs.borderTopColor || '#cbd5e1';
-      ctx.lineWidth = parseFloat(cs.borderTopWidth);
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + r.width, y);
-      ctx.stroke();
-    }
-  });
-
-  // 2. Draw all SVG notation layers at their exact bounding boxes
-  const svgs = Array.from(pageEl.querySelectorAll('svg'));
-  for (const svg of svgs) {
-    if (svg.closest('.no-print')) continue;
-    const r = svg.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    try {
-      const img = await loadSvgAsImage(svg, r.width, r.height);
-      ctx.drawImage(img, r.left - pageRect.left, r.top - pageRect.top, r.width, r.height);
-    } catch {
-      // Continue rendering remaining SVGs if one fails
-    }
-  }
-
-  // 3. Draw HTML text nodes (title, subtitle, composer, arranger, tempo, measure numbers, staff labels, footer)
-  const walker = document.createTreeWalker(pageEl, NodeFilter.SHOW_TEXT);
-  let node = walker.nextNode();
-  while (node) {
-    const text = node.textContent?.trim();
-    const parent = node.parentElement;
-    if (text && parent && !parent.closest('svg') && !parent.closest('.no-print')) {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const r = range.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        const cs = window.getComputedStyle(parent);
-        const fontStyle = cs.fontStyle && cs.fontStyle !== 'normal' ? `${cs.fontStyle} ` : '';
-        const fontWeight = cs.fontWeight && cs.fontWeight !== '400' ? `${cs.fontWeight} ` : '';
-        ctx.font = `${fontStyle}${fontWeight}${cs.fontSize} ${cs.fontFamily}`;
-        ctx.fillStyle = cs.color || '#0f172a';
-        ctx.textBaseline = 'top';
-        ctx.fillText(text, r.left - pageRect.left, r.top - pageRect.top);
-      }
-    }
-    node = walker.nextNode();
-  }
-
+  const { canvas, widthCssPx, heightCssPx } = await renderSheetPageToCanvas(pageEl, dpiScale);
   const dataUrl = canvas.toDataURL('image/jpeg', 0.94);
   const base64 = dataUrl.split(',')[1] || '';
   const pxToPt = 72 / 96;
@@ -221,8 +105,8 @@ async function renderSheetPageToJpeg(
     jpegBytes: base64ToUint8Array(base64),
     widthPx: canvas.width,
     heightPx: canvas.height,
-    widthPt: w * pxToPt,
-    heightPt: h * pxToPt,
+    widthPt: widthCssPx * pxToPt,
+    heightPt: heightCssPx * pxToPt,
   };
 }
 
@@ -240,37 +124,11 @@ export async function exportSheetPagesToPdf(containerEl: HTMLElement, title: str
   }
 
   const pdfBytes = buildPdfFromJpegPages(renderedPages);
-  const safeName = (title || 'Score').replace(/[^a-z0-9_\-\s]/gi, '').trim().replace(/\s+/g, '_') || 'Score';
-  const filename = `${safeName}.pdf`;
+  const filename = `${sanitizeFilename(title, 'Score')}.pdf`;
   const pdfBlob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
 
-  // Prefer native Share Sheet on iPadOS / iOS PWAs (opens AirPrint, Save to Files, AirDrop, etc.)
-  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-    try {
-      const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
-      if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
-        await navigator.share({
-          files: [pdfFile],
-          title: title || 'Note-ation Score',
-        });
-        return true;
-      }
-    } catch (err) {
-      // If user dismissed share sheet (AbortError), treat as handled; otherwise fall back to download
-      if (err instanceof Error && err.name === 'AbortError') {
-        return true;
-      }
-    }
-  }
-
-  // Standard client-side Blob download fallback (works on Desktop Chrome, Safari, Firefox, Edge)
-  const url = URL.createObjectURL(pdfBlob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return true;
+  return shareOrDownloadBlob(pdfBlob, filename, {
+    title: title || 'Note-ation Score',
+    preferShareSheet: true,
+  });
 }

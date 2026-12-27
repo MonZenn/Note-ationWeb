@@ -21,6 +21,7 @@ import {
   Smartphone,
   Undo2,
   Redo2,
+  Share,
 } from 'lucide-react';
 import { ScoreInfo } from '../../types/score';
 
@@ -35,6 +36,7 @@ interface Props {
   onOpenShortcuts: () => void;
   onSaveFile: () => void;
   onOpenFile: () => void;
+  onOpenExport?: () => void;
   onToggleViewMode: (mode: 'ribbon' | 'page') => void;
   onOpenLyrics?: () => void;
   onOpenStaffManager?: () => void;
@@ -68,6 +70,7 @@ export const HeaderBar: React.FC<Props> = ({
   onOpenShortcuts,
   onSaveFile,
   onOpenFile,
+  onOpenExport,
   onToggleViewMode,
   onOpenLyrics,
   onOpenStaffManager,
@@ -410,6 +413,18 @@ export const HeaderBar: React.FC<Props> = ({
         >
           <Download className="w-4 h-4" />
         </button>
+        {onOpenExport && (
+          <button
+            type="button"
+            onClick={onOpenExport}
+            className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 border border-blue-500 rounded-lg text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+            title="Export as MP3, WAV, MP4 Video, MIDI, MusicXML, PDF, PNG, or SVG"
+            data-testid="header-export-button"
+          >
+            <Share className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Export</span>
+          </button>
+        )}
         <button
           onClick={onOpenShortcuts}
           className="p-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-lg text-slate-300 hover:text-white cursor-pointer transition-colors"

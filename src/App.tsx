@@ -19,6 +19,7 @@ import { ExpressionDialog } from './components/modals/ExpressionDialog';
 import { TempoDialog } from './components/modals/TempoDialog';
 import { TupletDialog } from './components/modals/TupletDialog';
 import { InkCalibrationModal } from './components/modals/InkCalibrationModal';
+import { ExportModal } from './components/modals/ExportModal';
 import { TextCategory, TextElement, TempoElement, KeySignatureElement, BarType, NoteElement } from './types/score';
 import { useKeyboardShortcuts, EntryState } from './hooks/useKeyboardShortcuts';
 import { ScorePlaybackScheduler } from './engine/audio/playback';
@@ -97,6 +98,11 @@ export default function App() {
   const [isFlowOpen, setIsFlowOpen] = useState<boolean>(false);
   const [isExpressionOpen, setIsExpressionOpen] = useState<boolean>(false);
   const [isPageSetupOpen, setIsPageSetupOpen] = useState<boolean>(false);
+  const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
+  const ribbonContainerRef = useRef<HTMLDivElement | null>(null);
+  const pagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const offscreenRibbonRef = useRef<HTMLDivElement | null>(null);
+  const offscreenPagesRef = useRef<HTMLDivElement | null>(null);
   const [isTupletOpen, setIsTupletOpen] = useState<boolean>(false);
   const [isLyricToolActive, setIsLyricToolActive] = useState<boolean>(false);
   const [deviceMode, setDeviceMode] = useState<DeviceMode>(() => detectInitialDeviceMode());
@@ -563,6 +569,7 @@ export default function App() {
     isFlowOpen ||
     isExpressionOpen ||
     isPageSetupOpen ||
+    isExportOpen ||
     isTupletOpen ||
     isCalibrationOpen ||
     textModalState.isOpen ||
@@ -737,6 +744,7 @@ export default function App() {
         onOpenInfo={() => setIsInfoOpen(true)}
         onOpenShortcuts={() => setIsShortcutsOpen(true)}
         onSaveFile={() => downloadScoreFile(state.present)}
+        onOpenExport={() => setIsExportOpen(true)}
         onOpenFile={() => fileInputRef.current?.click()}
         onToggleViewMode={setViewMode}
         onOpenLyrics={() => setIsLyricsOpen(true)}
@@ -1096,6 +1104,7 @@ export default function App() {
       )}
 
       {viewMode === 'ribbon' ? (
+        <div ref={ribbonContainerRef} className="flex-1 min-h-0 flex flex-col">
         <RibbonCanvas
           score={state.present}
           activeStaffIndex={state.activeStaffIndex}
@@ -1222,7 +1231,9 @@ export default function App() {
             dispatch({ type: 'MOVE_SELECTION_HORIZONTAL', direction });
           }}
         />
+        </div>
       ) : (
+        <div ref={pagesContainerRef} className="flex-1 min-h-0 flex flex-col">
         <PaginatedCanvas
           score={state.present}
           playbackCursor={playbackCursor}
@@ -1233,7 +1244,50 @@ export default function App() {
             })
           }
         />
+        </div>
       )}
+
+      {/* Offscreen capture surface mounted only while ExportModal is open so every export format works from any view */}
+      {isExportOpen && (
+        <div
+          aria-hidden="true"
+          className="fixed top-0 pointer-events-none opacity-0 overflow-hidden"
+          style={{ left: '-20000px', width: '1200px' }}
+        >
+          {viewMode !== 'page' && (
+            <div ref={offscreenPagesRef}>
+              <PaginatedCanvas score={state.present} playbackCursor={null} />
+            </div>
+          )}
+          {viewMode !== 'ribbon' && (
+            <div ref={offscreenRibbonRef}>
+              <RibbonCanvas
+                score={state.present}
+                activeStaffIndex={0}
+                cursorIndex={0}
+                pitchOffset={0}
+                isPlaying={false}
+                playbackCursor={null}
+                onSelectStaff={() => {}}
+                onStaffClick={() => {}}
+                staffScale={1.0}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      <ExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        score={state.present}
+        getRibbonContainer={() =>
+          viewMode === 'ribbon' ? ribbonContainerRef.current : offscreenRibbonRef.current
+        }
+        getPagesContainer={() =>
+          viewMode === 'page' ? pagesContainerRef.current : offscreenPagesRef.current
+        }
+      />
 
       <ScoreInfoModal
         isOpen={isInfoOpen}
