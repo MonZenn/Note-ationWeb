@@ -16,7 +16,7 @@ import { computeStaffElementPositions } from '../layout/ribbon';
 import { wrapScoreIntoPages } from '../layout/pagination';
 import { calculatePitchY, STAFF_HEIGHT } from '../layout/geometry';
 import { renderScoreToAudioBuffer } from './audioRender';
-import { cloneSvgWithInlinedStyles, renderSheetPageToCanvas } from './svgSnapshot';
+import { cloneSvgWithInlinedStyles, getEmbeddedMusicFontsCss, renderSheetPageToCanvas } from './svgSnapshot';
 import { sanitizeFilename, triggerBlobDownload } from './download';
 
 export type VideoMode = 'ribbon' | 'page';
@@ -317,9 +317,10 @@ async function rasterizeSvgSliceToCanvas(
   sliceX: number,
   sliceWidth: number,
   height: number,
-  dpiScale: number
+  dpiScale: number,
+  embeddedFontCss: string
 ): Promise<HTMLCanvasElement> {
-  const clone = cloneSvgWithInlinedStyles(svgEl, sliceWidth, height);
+  const clone = cloneSvgWithInlinedStyles(svgEl, sliceWidth, height, embeddedFontCss);
   clone.setAttribute('width', String(sliceWidth));
   clone.setAttribute('height', String(height));
   clone.setAttribute('viewBox', `${sliceX} 0 ${sliceWidth} ${height}`);
@@ -377,13 +378,21 @@ async function prepareRibbonRasterAssets(
 
   const slices = computeRibbonTileSlices(totalWidth, 3072);
   const dpiScale = 2;
+  const embeddedFontCss = await getEmbeddedMusicFontsCss();
   const staves: RibbonRasterAsset['staves'] = [];
 
   for (const svg of svgs) {
     const staffSlices: { x: number; width: number; canvas: HTMLCanvasElement }[] = [];
     for (const slice of slices) {
       try {
-        const canvas = await rasterizeSvgSliceToCanvas(svg, slice.x, slice.width, staffHeight, dpiScale);
+        const canvas = await rasterizeSvgSliceToCanvas(
+          svg,
+          slice.x,
+          slice.width,
+          staffHeight,
+          dpiScale,
+          embeddedFontCss
+        );
         staffSlices.push({ x: slice.x, width: slice.width, canvas });
       } catch {
         // Skip failed tile gracefully

@@ -1,12 +1,77 @@
 /**
- * Shared SVG cloning, style-inlining, and sheet-page canvas rasterization helpers.
- * Reused across PDF, PNG, SVG, and MP4 Video exporters for 100% visual consistency.
+ * Shared SVG cloning, style-inlining, SMuFL font-embedding, and sheet-page canvas
+ * rasterization helpers. Reused across PDF, PNG, SVG, and MP4 Video exporters.
  */
+
+const SMUFL_FONT_URLS: Record<string, string> = {
+  Bravura: 'https://cdn.jsdelivr.net/npm/@vexflow-fonts/bravura/bravura.woff2',
+  Leland: 'https://cdn.jsdelivr.net/npm/@vexflow-fonts/leland/leland.woff2',
+  Petaluma: 'https://cdn.jsdelivr.net/npm/@vexflow-fonts/petaluma/petaluma.woff2',
+};
+
+const embeddedFontDataUriCache = new Map<string, string>();
+let embeddedFontsCssPromise: Promise<string> | null = null;
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Fetches and base64-encodes NoteationWeb's SMuFL music engraving fonts (Bravura,
+ * Leland, Petaluma) as inline `@font-face` data URIs. Required because browsers block
+ * external font URLs inside `<img src="blob:...svg">` rasterization.
+ */
+export async function getEmbeddedMusicFontsCss(): Promise<string> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return '';
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  if (/jsdom|happy-dom/i.test(ua)) return '';
+  if (
+    typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: { MODE?: string } }).env?.MODE === 'test'
+  ) {
+    return '';
+  }
+
+  if (embeddedFontsCssPromise) return embeddedFontsCssPromise;
+
+  embeddedFontsCssPromise = (async () => {
+    const rules: string[] = [];
+    await Promise.all(
+      Object.entries(SMUFL_FONT_URLS).map(async ([family, url]) => {
+        try {
+          let dataUri = embeddedFontDataUriCache.get(family);
+          if (!dataUri) {
+            const resp = await fetch(url, { mode: 'cors' });
+            if (!resp.ok) return;
+            const buf = await resp.arrayBuffer();
+            dataUri = `data:font/woff2;base64,${arrayBufferToBase64(buf)}`;
+            embeddedFontDataUriCache.set(family, dataUri);
+          }
+          rules.push(
+            `@font-face { font-family: '${family}'; src: url('${dataUri}') format('woff2'); font-weight: normal; font-style: normal; }`
+          );
+        } catch {
+          // Ignore network failures for individual fonts
+        }
+      })
+    );
+    return rules.join('\n');
+  })();
+
+  return embeddedFontsCssPromise;
+}
 
 export function cloneSvgWithInlinedStyles(
   svgEl: SVGSVGElement,
   width?: number,
-  height?: number
+  height?: number,
+  embeddedFontCss?: string
 ): SVGSVGElement {
   const clone = svgEl.cloneNode(true) as SVGSVGElement;
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
@@ -50,6 +115,15 @@ export function cloneSvgWithInlinedStyles(
     }
   }
 
+  if (embeddedFontCss && embeddedFontCss.trim().length > 0) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const defs = document.createElementNS(svgNS, 'defs');
+    const styleEl = document.createElementNS(svgNS, 'style');
+    styleEl.textContent = embeddedFontCss;
+    defs.appendChild(styleEl);
+    clone.insertBefore(defs, clone.firstChild);
+  }
+
   return clone;
 }
 
@@ -63,13 +137,14 @@ export function serializeSvgElement(
   return `<?xml version="1.0" encoding="UTF-8"?>\n${xml}`;
 }
 
-export function loadSvgAsImage(
+export async function loadSvgAsImage(
   svgEl: SVGSVGElement,
   width: number,
   height: number
 ): Promise<HTMLImageElement> {
+  const fontCss = await getEmbeddedMusicFontsCss();
   return new Promise((resolve, reject) => {
-    const clone = cloneSvgWithInlinedStyles(svgEl, width, height);
+    const clone = cloneSvgWithInlinedStyles(svgEl, width, height, fontCss);
     const xml = new XMLSerializer().serializeToString(clone);
     const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);

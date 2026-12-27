@@ -25,7 +25,32 @@ export interface RenderedScoreAudio {
 
 interface OfflineSampler {
   load: Promise<unknown>;
-  start: (note: { note: number; velocity?: number; duration?: number; time?: number }) => unknown;
+  start: (note: {
+    note: number;
+    velocity?: number;
+    duration?: number;
+    time?: number;
+    stopId?: string;
+  }) => unknown;
+}
+
+/**
+ * Synchronous scheduler for `smplr` on OfflineAudioContext.
+ * `smplr`'s default Scheduler only dispatches notes within a 100ms lookahead of
+ * `ctx.currentTime` (which stays 0 until `startRendering()`), dropping all later notes.
+ * This scheduler dispatches every note immediately onto the offline audio graph.
+ */
+export function createImmediateOfflineScheduler(): {
+  schedule: <T>(event: T, callback: (ev: T) => void) => () => void;
+  stop: () => void;
+} {
+  return {
+    schedule: <T>(event: T, callback: (ev: T) => void) => {
+      callback(event);
+      return () => {};
+    },
+    stop: () => {},
+  };
 }
 
 const TONEJS_SAMPLES_BASE =
@@ -221,6 +246,8 @@ async function loadOfflineSamplers(
     new Set(instruments.map((i) => (i === 'piano' || i === 'grand-piano' ? 'grand-piano' : i)))
   );
 
+  const offlineScheduler = createImmediateOfflineScheduler();
+
   await Promise.allSettled(
     uniqueKeys.map(async (key) => {
       try {
@@ -231,7 +258,9 @@ async function loadOfflineSamplers(
             storage,
             decayTime: 0.45,
             volume: 112,
-          });
+            scheduler: offlineScheduler,
+            maxVoices: 0,
+          } as Record<string, unknown>);
         } else if (OFFLINE_SAMPLE_CONFIGS[key as InstrumentType]) {
           const cfg = OFFLINE_SAMPLE_CONFIGS[key as InstrumentType]!;
           sampler = Sampler(ctx as unknown as AudioContext, {
@@ -240,7 +269,9 @@ async function loadOfflineSamplers(
             destination,
             storage,
             volume: cfg.volume,
-          });
+            scheduler: offlineScheduler,
+            maxVoices: 0,
+          } as Record<string, unknown>);
         } else if (OFFLINE_SOUNDFONT_MAP[key as InstrumentType]) {
           const sf = OFFLINE_SOUNDFONT_MAP[key as InstrumentType]!;
           sampler = Soundfont(ctx as unknown as AudioContext, {
@@ -250,7 +281,9 @@ async function loadOfflineSamplers(
             destination,
             storage,
             volume: 110,
-          });
+            scheduler: offlineScheduler,
+            maxVoices: 0,
+          } as Record<string, unknown>);
         }
 
         if (sampler) {
@@ -343,6 +376,8 @@ function scheduleOfflineSynthNote(
   osc2.stop(startTime + dur + releaseTail + 0.02);
 }
 
+let offlineNoteUid = 0;
+
 function scheduleEventOffline(
   ctx: BaseAudioContext,
   destination: AudioNode,
@@ -360,11 +395,13 @@ function scheduleEventOffline(
     const effectiveDur = ev.isSlurred ? durSec * 1.05 : Math.max(0.05, durSec * 0.96);
     if (sampler) {
       try {
+        offlineNoteUid++;
         sampler.start({
           note: clampedMidi,
           velocity: Math.max(18, Math.min(127, Math.round(velocity * vScale))),
           duration: effectiveDur,
           time: startSec,
+          stopId: `offline-${offlineNoteUid}`,
         });
         return;
       } catch {

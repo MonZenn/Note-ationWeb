@@ -6,6 +6,7 @@
 import { sanitizeFilename, triggerBlobDownload } from './download';
 import {
   cloneSvgWithInlinedStyles,
+  getEmbeddedMusicFontsCss,
   renderSheetPageToCanvas,
 } from './svgSnapshot';
 
@@ -22,7 +23,7 @@ export interface ImageExportOptions {
  * Composes a full `.sheet-page` DOM element (its header/footer text + all notation SVGs)
  * into a single standalone vector SVG document string.
  */
-export function buildStandalonePageSvg(pageEl: HTMLElement): string {
+export function buildStandalonePageSvg(pageEl: HTMLElement, embeddedFontCss?: string): string {
   const pageRect = pageEl.getBoundingClientRect();
   const w = Math.max(1, Math.round(pageRect.width) || 820);
   const h = Math.max(1, Math.round(pageRect.height) || 1060);
@@ -33,6 +34,14 @@ export function buildStandalonePageSvg(pageEl: HTMLElement): string {
   root.setAttribute('width', String(w));
   root.setAttribute('height', String(h));
   root.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+  if (embeddedFontCss && embeddedFontCss.trim().length > 0) {
+    const defs = document.createElementNS(svgNS, 'defs');
+    const styleEl = document.createElementNS(svgNS, 'style');
+    styleEl.textContent = embeddedFontCss;
+    defs.appendChild(styleEl);
+    root.appendChild(defs);
+  }
 
   const bg = document.createElementNS(svgNS, 'rect');
   bg.setAttribute('x', '0');
@@ -102,9 +111,10 @@ export async function exportSheetPagesToSvg(
   if (pages.length === 0) return 0;
 
   const baseName = sanitizeFilename(title, 'Score');
+  const embeddedFontCss = await getEmbeddedMusicFontsCss();
   pages.forEach((pageEl, idx) => {
     onProgress?.(idx / pages.length, `Exporting SVG page ${idx + 1} of ${pages.length}…`);
-    const svgString = buildStandalonePageSvg(pageEl);
+    const svgString = buildStandalonePageSvg(pageEl, embeddedFontCss);
     const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
     const filename = pages.length === 1 ? `${baseName}.svg` : `${baseName}_p${idx + 1}.svg`;
     triggerBlobDownload(blob, filename);
